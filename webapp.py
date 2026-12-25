@@ -23,6 +23,7 @@ from typing import Dict, Optional
 import config_loader
 import db
 import local_db
+import vch_control
 
 APP_NAME = "VCH325-WEB"
 APP_VERSION = "0.3.0"
@@ -124,6 +125,38 @@ def get_local_db() -> Optional[local_db.LocalDB]:
             logger.error("Локальный резерв SQLite: %s", exc)
         logger.info("Локальный резерв SQLite: %s", local.path)
         return _local_db
+
+
+# --- Автоматизация окна ПО VCH325 (этап 3) --------------------------------
+
+_vch: Optional[vch_control.VchControl] = None
+_vch_error: str = ""
+_vch_lock = threading.Lock()
+
+
+def get_vch_control() -> Optional[vch_control.VchControl]:
+    """Контроллер окна ПО VCH325: создаётся при первом обращении.
+
+    Вне Windows (или без pywinauto) контроллер недоступен — приложение
+    продолжает работать, а состояние отражается в /api/vch/status
+    (задача 3, этап 3).
+    """
+    global _vch, _vch_error
+    if _vch is not None:
+        return _vch
+    if _vch_error:
+        return None
+    with _vch_lock:
+        if _vch is not None:
+            return _vch
+        if _vch_error:
+            return None
+        try:
+            _vch = vch_control.VchControl(ensure_settings())
+        except vch_control.VchControlError as exc:
+            _vch_error = str(exc)
+            logger.warning("Автоматизация окна ПО VCH325: %s", _vch_error)
+        return _vch
 
 
 # --- Веб-приложение (этап 1, задача 3) --------------------------------------
@@ -292,6 +325,26 @@ def api_db_sync_status():
     with _sync_lock:
         running = _sync_running
     return {"running": running, "last_report": _last_sync_report}
+
+
+@app.get("/api/vch/status")
+def api_vch_status():
+    """Состояние измерения из окна ПО VCH325 (задача 3, этап 3).
+
+    available=False с понятной причиной — если pywinauto недоступна
+    (не Windows) или окно не найдено; измерение при этом не затрагивается.
+    """
+    control = get_vch_control()
+    if control is None:
+        return {"available": False,
+                "error": _vch_error or "автоматизация недоступна"}
+    try:
+        state = control.read_state()
+    except vch_control.VchControlError as exc:
+        return {"available": False, "error": str(exc)}
+    data = {"available": True}
+    data.update(state.as_dict())
+    return data
 
 
 # --- Запуск -----------------------------------------------------------------

@@ -21,6 +21,16 @@
     </table>
   </section>
 
+  <section class="card" id="card-vch">
+    <h2>Прибор / ПО VCH325</h2>
+    <table class="state">
+      <tr><th>Автоматизация окна</th><td id="vch-avail" class="state-pending">опрос…</td></tr>
+      <tr><th>Измерение</th><td id="vch-measure">—</td></tr>
+    </table>
+    <p class="note">Управление окном штатной программы — этап 3 плана;
+    кнопки «Старт»/«Стоп» и выбор режима — этапы 6 и 8.</p>
+  </section>
+
   <section class="card" id="card-sqlite">
     <h2>Локальный резерв SQLite → MySQL</h2>
     <table class="state">
@@ -119,6 +129,36 @@ async function sync(full) {
 
 refreshDbStatus();
 setInterval(refreshDbStatus, 5000);
+
+async function refreshVchStatus() {
+  try {
+    const v = await (await fetch("/api/vch/status")).json();
+    const avail = document.getElementById("vch-avail");
+    const measure = document.getElementById("vch-measure");
+    if (v.available) {
+      avail.textContent = "окно подключено";
+      avail.className = "ok";
+      if (v.running === true) {
+        measure.textContent = "запущено" +
+          (v.elapsed_s != null ? " — " + v.elapsed_s + " с" : "");
+        measure.className = "ok";
+      } else if (v.running === false) {
+        measure.textContent = "остановлено" +
+          (v.elapsed_s != null ? " — " + v.elapsed_s + " с" : "");
+        measure.className = "";
+      } else {
+        measure.textContent = "состояние не читается";
+        measure.className = "warn";
+      }
+    } else {
+      avail.textContent = "недоступно: " + v.error;
+      avail.className = "err";
+      measure.textContent = "—";
+    }
+  } catch (e) { /* обновимся на следующем такте */ }
+}
+refreshVchStatus();
+setInterval(refreshVchStatus, 5000);
 </script>
 </body>
 </html>

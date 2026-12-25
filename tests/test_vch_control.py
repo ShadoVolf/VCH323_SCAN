@@ -186,3 +186,38 @@ def test_clicks_serialized_single_window_actor():
         t.join()
     assert start.clicks == 6
     assert start.max_active == 1               # клики строго по одному
+
+
+# --- Задача 3: чтение состояния ----------------------------------------------
+
+def test_read_state_running_and_stopped():
+    window = FakeWindow(VCH_TITLE, texts=[
+        "Режим: 3 входа",
+        "Измерение: запущено 42 с",
+        "ИС (10МГц)",
+    ])
+    control = make_control(FakeBackend([window]))
+    state = control.read_state()
+    assert state.running is True
+    assert state.elapsed_s == 42
+
+    window.texts_list = ["Измерение: остановлено 0 с"]
+    state = control.read_state()
+    assert state.running is False
+    assert state.elapsed_s == 0
+
+
+def test_read_state_without_elapsed_number():
+    window = FakeWindow(VCH_TITLE, texts=["Измерение: остановлено"])
+    control = make_control(FakeBackend([window]))
+    state = control.read_state()
+    assert state.running is False
+    assert state.elapsed_s is None
+
+
+def test_read_state_text_missing_is_none():
+    window = FakeWindow(VCH_TITLE, texts=["Режим: 3 входа"])
+    control = make_control(FakeBackend([window]))
+    state = control.read_state()
+    assert state.running is None
+    assert "не найден" in state.raw_text

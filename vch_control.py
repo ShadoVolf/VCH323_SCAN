@@ -229,3 +229,24 @@ class VchControl:
     def click_stop(self) -> None:
         """Нажимает «Остановить» (vch_btn_stop) — остановка измерения."""
         self._click_button(self._btn_stop, "vch_btn_stop")
+
+    # -- Чтение состояния (задача 3) ----------------------------------------
+
+    def read_state(self) -> MeasurementState:
+        """Читает состояние измерения из текста окна (задача 3).
+
+        «Измерение: запущено N с» → running=True; «Измерение: остановлено
+        N с» → running=False. Текст состояния не найден — running=None
+        (диагностика для оператора, не ошибка).
+        """
+        with self._lock:
+            window = self.find_window()
+            for text in window.texts():
+                match = _STATE_RE.search(text)
+                if match:
+                    running = match.group(1).lower() == "запущено"
+                    elapsed = int(match.group(2)) if match.group(2) else None
+                    return MeasurementState(running, elapsed, text.strip())
+            return MeasurementState(
+                None, None,
+                "текст состояния «Измерение: …» в окне ПО VCH325 не найден")

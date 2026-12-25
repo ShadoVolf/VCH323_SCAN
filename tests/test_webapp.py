@@ -156,3 +156,34 @@ def test_api_db_sync_conflict(client, monkeypatch):
     resp = client.post("/api/db/sync", json={"full": False})
     assert resp.status_code == 409
     assert "уже выполняется" in resp.json()["detail"]
+
+
+def test_api_vch_status_graceful_without_windows(client):
+    """Задача 3 (этап 3): без pywinauto / окна — available=False с причиной."""
+    data = client.get("/api/vch/status").json()
+    assert data["available"] is False
+    assert data["error"]
+
+
+def test_api_vch_status_with_fake_control(client, monkeypatch):
+    """Задача 3 (этап 3): с контроллером — состояние измерения в вебе."""
+    import vch_control
+    import webapp
+
+    class FakeControl:
+        def read_state(self):
+            return vch_control.MeasurementState(True, 42, "Измерение: запущено 42 с")
+
+    monkeypatch.setattr(webapp, "get_vch_control", lambda: FakeControl())
+    data = client.get("/api/vch/status").json()
+    assert data["available"] is True
+    assert data["running"] is True
+    assert data["elapsed_s"] == 42
+    assert "запущено" in data["raw_text"]
+
+
+def test_panel_has_vch_card(client):
+    """Карточка прибора присутствует на панели (задача 3, этап 3)."""
+    response = client.get("/")
+    assert "Прибор / ПО VCH325" in response.text
+    assert "Автоматизация окна" in response.text
