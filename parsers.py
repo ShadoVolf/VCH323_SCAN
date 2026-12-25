@@ -131,7 +131,7 @@ class InfData:
 
 # --- Вспомогательные операции ----------------------------------------------
 
-_DATETIME_RE = re.compile(r"\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}:\d{2}")
+_DATETIME_RE = re.compile(rb"\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}:\d{2}")
 _DT_FORMAT = "%d.%m.%Y %H:%M:%S"
 
 RECORD_DAT = struct.Struct("<id")   # int32 индекс + float64 значение = 12 байт
@@ -320,3 +320,107 @@ def parse_dat(path) -> DatData:
     if not records:
         errors.append("файл не содержит записей по 12 байт")
     return DatData(str(path), records, warnings, errors)
+
+
+# --- Парсер INF и сопоставление сессий (задача 4, этап 2) --------------------
+
+def _parse_datetime(raw: bytes) -> Optional[datetime]:
+    """«25.12.2026 16:42:10» → datetime; не найдено/не разобрано → None."""
+    match = _DATETIME_RE.search(raw)
+    if not match:
+        return None
+    try:
+        return datetime.strptime(match.group(0).decode("ascii"), _DT_FORMAT)
+    except ValueError:
+        return None
+
+
+def _cstring(record: bytes, offset: int, size: int) -> str:
+    """Строка с завершающим «\0» из записи .inf (подписи входов)."""
+    raw = record[offset:offset + size].split(b"\x00")[0]
+    try:
+        return raw.decode("cp1251")
+    except UnicodeDecodeError:
+        return raw.decode("utf-8", errors="replace")
+
+
+def parse_inf(path) -> InfData:
+    """Разбирает 261225_01.inf: записи по 346 байт (А.4).
+
+    Раскладка записи — предварительная (таблица 28, риск 2): текст даты
+    начала (0, 26 байт), подпись DUT (26, 128), подпись REF (154, 128),
+    дата окончания (282, 26), два int32 (308). Если дата не найдена по
+    стандартному смещению, выполняется терпимый поиск по всей записи —
+    раскладка может отличаться в других версиях ПО. Запись с датой
+    00:00:00 — заголовок файла, а не сессия (А.5.3).
+    """
+    data = Path(path).read_bytes()
+    warnings: List[str] = []
+    errors: List[str] = []
+
+    n_records = len(data) // INF_RECORD_SIZE
+    if len(data) % INF_RECORD_SIZE:
+        warnings.append(
+            f"размер файла {len(data)} байт не кратен {INF_RECORD_SIZE} — "
+            f"лишние {len(data) % INF_RECORD_SIZE} байт игнорируются")
+
+    records: List[InfRecord] = []
+    for i in range(n_records):
+        rec = data[i * INF_RECORD_SIZE:(i + 1) * INF_RECORD_SIZE]
+        start = _parse_datetime(rec[_INF_OFF_START:_INF_OFF_START + 26])
+        end = _parse_datetime(rec[_INF_OFF_END:_INF_OFF_END + 26])
+        if start is None:
+            # терпимый поиск: дата начала может лежать на другом смещении
+            # (раскладка А.4 — предварительная, таблица 28, риск 2)
+            hits = list(_DATETIME_RE.finditer(rec))
+            if hits:
+                start = _parse_datetime(hits[0].group(0))
+                if len(hits) > 1:
+                    end = end or _parse_datetime(hits[-1].group(0))
+            warnings.append(
+                f"запись {i + 1}: дата начала не найдена по стандартному "
+                f"смещению — применён поиск по всей записи")
+        # отсутствие даты окончания допустимо: запись-заголовок (А.5.3)
+        # или незавершённая сессия измерения
+        dut = _cstring(rec, _INF_OFF_DUT, 128)
+        ref = _cstring(rec, _INF_OFF_REF, 128)
+        if len(rec) >= _INF_OFF_INTS + 8:
+            int_fields = list(struct.unpack_from("<2i", rec, _INF_OFF_INTS))
+        else:
+            int_fields = [0, 0]
+        is_header = bool(start is not None and start.hour == 0
+                         and start.minute == 0 and start.second == 0)
+        records.append(InfRecord(i, start, end, dut, ref, int_fields,
+                                 is_header))
+
+    if not records:
+        errors.append("файл не содержит записей по 346 байт")
+    return InfData(str(path), records, warnings, errors)
+
+
+def map_sessions_to_dat(inf: InfData, dat: DatData
+                        ) -> List[Tuple[InfRecord, List[Tuple[int, float]]]]:
+    """Сопоставляет сессии .inf с записями .dat (задача 4, этап 2).
+
+    Пара int32 записи сессии трактуется как байтовые границы [начало,
+    конец) в связном .dat (интерпретация А.3–А.4: сессия 1 — записи
+    0–8398, сессия 2 — записи 8399–8403). Заголовок файла и сессии с
+    границами вне .dat пропускаются с предупреждением в dat.warnings.
+    """
+    result: List[Tuple[InfRecord, List[Tuple[int, float]]]] = []
+    total_bytes = len(dat.records) * RECORD_DAT.size
+    for record in inf.records:
+        if record.is_header:
+            continue                            # заголовок файла — А.5.3
+        if len(record.int_fields) < 2:
+            continue
+        begin, end = record.int_fields[0], record.int_fields[1]
+        if not (0 <= begin < end <= total_bytes and begin % 12 == 0
+                and end % 12 == 0):
+            dat.warnings.append(
+                f"сессия {record.index + 1}: границы [{begin}, {end}) вне "
+                f"файла .dat ({total_bytes} байт) или не кратны 12 — "
+                f"сессия не сопоставлена")
+            continue
+        result.append((record, dat.records[begin // 12:end // 12]))
+    return result
