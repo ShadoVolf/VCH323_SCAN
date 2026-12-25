@@ -1,0 +1,32 @@
+# Зависимости VCH325-WEB — стек из таблицы 8 плана разработки.
+# Python 3.11+ (на Windows-ПК с ПО VCH325 — 3.11/3.12 x64).
+
+# --- Веб-интерфейс (python webapp.py) ---
+fastapi>=0.110
+uvicorn[standard]>=0.29
+jinja2>=3.1
+python-multipart>=0.0.9
+
+# --- Автоматизация окна штатной программы VCH325 ---
+# pywinauto — только Windows: на Linux/macOS пропускается,
+# чтобы pip install -r requirements.txt работал и в среде разработки.
+pywinauto>=0.6.8; sys_platform == "win32"
+
+# --- Захват скринов (Pillow) ---
+Pillow>=10.0
+
+# --- Мониторинг папки данных ---
+watchdog>=4.0
+
+# --- Собственные графики (Спектр, СКДО, отсчёты) ---
+matplotlib>=3.8
+
+# --- База данных (подключение как в TCH2200) ---
+mysql-connector-python>=8.0
+
+# --- Сборка exe (этап 10) ---
+pyinstaller>=6.0
+
+# --- Тесты (pytest; httpx нужен fastapi.testclient) ---
+pytest>=8.0
+httpx>=0.27
