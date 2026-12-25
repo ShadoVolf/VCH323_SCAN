@@ -24,3 +24,16 @@ def test_panel_renders(client):
     assert "Состояние" in response.text
     assert "Веб-сервер" in response.text
     assert "MySQL" in response.text
+
+
+def test_panel_db_status_without_mysql(client):
+    """Задача 4: без настроенного MySQL панель открывается и объясняет причину.
+
+    Параметры подключения в фикстуре — заглушки «указать_хост», поэтому
+    БД «не настроена»: сообщение видно на панели, исключений нет.
+    """
+    response = client.get("/")
+    assert response.status_code == 200
+    assert "не настроена" in response.text
+    assert "указать_хост" not in response.text  # пароль/хост не светим
+

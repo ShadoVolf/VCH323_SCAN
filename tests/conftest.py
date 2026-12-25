@@ -17,10 +17,13 @@ def client(monkeypatch):
 
     Параметры подключения к MySQL — заглушки («указать_хост»), поэтому
     панель показывает «не настроена», никаких подключений и файлов
-    settings.cfg в репозитории тесты не создают.
+    settings.cfg в репозитории тесты не создают. Кэш проверки БД
+    сбрасывается — тесты веб-приложения не зависят от других тестов.
     """
     import config_loader
+    import db
     import webapp
     monkeypatch.setattr(webapp, "settings", dict(config_loader.DEFAULTS))
+    monkeypatch.setattr(db, "_cache", {"ts": 0.0, "ok": False, "message": ""})
     from fastapi.testclient import TestClient
     return TestClient(webapp.app)

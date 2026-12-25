@@ -7,8 +7,8 @@
 Текущее состояние (этап 1): каркас приложения — конфигурация
 settings.cfg, журналирование, FastAPI-сервер с панелью-заглушкой и
 GET /healthz. Приложение стартует даже при недоступном MySQL
-(состояние БД выводится на панель — задача 4; фоновые потоки и
-аргумент --no-background — задача 5).
+(задача 4 — состояние БД выводится на панель); фоновые потоки и
+аргумент --no-background — задача 5.
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Dict, Optional
 
 import config_loader
+import db
 
 APP_NAME = "VCH325-WEB"
 APP_VERSION = "0.1.0"
@@ -97,11 +98,18 @@ def healthz():
 
 @app.get("/")
 def panel(request: Request):
-    """Панель управления — заглушка этапа 1 (полная — этап 8)."""
-    ensure_settings()
+    """Панель управления — заглушка этапа 1 (полная — этап 8).
+
+    Задача 4: состояние MySQL выводится всегда — и когда БД настроена,
+    и когда нет; ошибки не прерывают работу приложения (NFR-03).
+    """
+    s = ensure_settings()
+    db_ok, db_message = db.check_connection(s)
     return templates.TemplateResponse(request, "panel.html", {
         "app_name": APP_NAME,
         "version": APP_VERSION,
+        "db_ok": db_ok,
+        "db_message": db_message,
     })
 
 
