@@ -25,7 +25,7 @@ import db
 import local_db
 
 APP_NAME = "VCH325-WEB"
-APP_VERSION = "0.2.0"
+APP_VERSION = "0.3.0"
 
 BASE_DIR = Path(__file__).resolve().parent
 
