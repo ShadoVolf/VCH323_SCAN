@@ -97,19 +97,25 @@ def test_inf_truncated(tmp_path: Path):
 
 
 def test_inf_garbage_labels(tmp_path: Path):
-    """Нечитаемые подписи не рушат разбор: даты и int32-поля остаются."""
+    """Нечитаемые подписи не рушат разбор: даты и int32-поля остаются.
+
+    Записи: №1 — заголовок (00:00:00), №2 и №3 — сессии. Портим подпись DUT
+    записи №2 (смещение 346+19) — это sessions[0].
+    """
     src = bytearray((DATA / "261225_01.inf").read_bytes())
-    # портим подпись DUT второй записи (байты 0xff — невалидный utf-8)
-    src[346 + 19:346 + 19 + 16] = b"\xff" * 16
+    src[346 + 19:346 + 19 + 16] = b"\xff" * 16  # невалидный utf-8 в подписи
     p = tmp_path / "garbage.inf"
     p.write_bytes(bytes(src))
     result = parse_inf(p)
     assert len(result.sessions) == 2
-    assert result.sessions[0].dut_label == "DUT~10MHz"
+    # порченная подпись декодируется с заменой и не рушит разбор
+    assert result.sessions[0].dut_label != "DUT~10MHz"
+    assert result.sessions[0].dut_label != ""
+    assert result.sessions[0].start == "25.12.2026 16:42:10"
+    assert result.sessions[0].offset_start == 100_788
+    # неп тронутая запись разбирается как обычно
+    assert result.sessions[1].dut_label == "DUT~10MHz"
     assert result.sessions[1].offset_start == 100_798
-    # порченная подпись декодируется с заменой (errors=replace) и не валит разбор
-    assert result.sessions[1].dut_label != ""
-    assert result.sessions[1].start == "25.12.2026 19:05:54"
 
 
 def test_reference_files_have_no_issues():
