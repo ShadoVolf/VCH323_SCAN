@@ -206,19 +206,37 @@ class VchControl:
                 f"vch_window_title в settings.cfg. Видимые окна: {hint}")
         return window
 
-    # -- Клик по кнопкам (задача 2) -----------------------------------------
+    # -- Клик по кнопкам (задача 2; состояния окна — задача 4) ---------------
 
     def _click_button(self, label: str, key_hint: str) -> None:
-        """Клик по подписи (не по координатам) с паузой vch_click_pause_ms."""
+        """Клик по подписи (не по координатам) с паузой vch_click_pause_ms.
+
+        Состояния окна (задача 4): свёрнутое — восстанавливается,
+        перекрытое — переводится на передний план (set_focus), занятое —
+        до трёх попыток с паузами. Высокий DPI обрабатывается отдельным
+        режимом процесса (см. _ensure_dpi_awareness).
+        """
         with self._lock:
             window = self.find_window()
+            if window.is_minimized():
+                window.restore()                 # свёрнуто — задача 4
+            window.set_focus()                   # перекрыто — задача 4
             button = window.button(label)
             if button is None:
                 raise VchButtonNotFoundError(
                     f"Кнопка '{label}' не найдена в окне ПО VCH325. "
                     f"Проверьте ключ {key_hint} в settings.cfg "
                     f"(текущее значение: '{label}').")
-            button.click()
+            for attempt in (1, 2, 3):            # окно может быть занято
+                try:
+                    button.click()
+                    break
+                except Exception as exc:
+                    if attempt == 3:
+                        raise VchControlError(
+                            f"окно ПО VCH325 занято, клик '{label}' не "
+                            f"удался после трёх попыток: {exc}") from exc
+                    time.sleep(0.5)
             if self._pause_s > 0:
                 time.sleep(self._pause_s)      # vch_click_pause_ms из настроек
 

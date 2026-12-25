@@ -221,3 +221,48 @@ def test_read_state_text_missing_is_none():
     state = control.read_state()
     assert state.running is None
     assert "не найден" in state.raw_text
+
+
+# --- Задача 4: свёрнуто, перекрыто, занято, высокий DPI ------------------------
+
+def test_minimized_window_restored_before_click():
+    """Свёрнутое окно восстанавливается до клика (задача 4)."""
+    window = FakeWindow(VCH_TITLE, buttons={"Старт": FakeButton("Старт")},
+                        minimized=True)
+    control = make_control(FakeBackend([window]), vch_click_pause_ms=0)
+    control.click_start()
+    assert window.log[0] == ("restore", None)        # сначала восстановление
+    assert ("click", "Старт") in window.log            # затем клик
+    assert window.is_minimized() is False
+
+
+def test_focus_set_before_click():
+    """Перекрытое окно переводится на передний план (set_focus)."""
+    window = FakeWindow(VCH_TITLE, buttons={"Старт": FakeButton("Старт")})
+    control = make_control(FakeBackend([window]), vch_click_pause_ms=0)
+    control.click_start()
+    assert ("set_focus", None) in window.log
+
+
+def test_busy_window_retried_then_succeeds():
+    """Занятое окно: клик повторяется и достигает цели (задача 4)."""
+    start = FakeButton("Старт", busy_times=2)         # два раза «занято»
+    window = FakeWindow(VCH_TITLE, buttons={"Старт": start})
+    control = make_control(FakeBackend([window]), vch_click_pause_ms=0)
+    control.click_start()
+    assert start.clicks == 1                          # третья попытка удалась
+
+
+def test_permanently_busy_window_reports_error():
+    start = FakeButton("Старт", busy_times=99)
+    window = FakeWindow(VCH_TITLE, buttons={"Старт": start})
+    control = make_control(FakeBackend([window]), vch_click_pause_ms=0)
+    with pytest.raises(vch_control.VchControlError) as excinfo:
+        control.click_start()
+    assert "занято" in str(excinfo.value)
+    assert start.clicks == 0
+
+
+def test_dpi_awareness_call_is_safe():
+    """SetProcessDpiAwareness не падает на любой платформе (тихий провал)."""
+    vch_control.VchControl._ensure_dpi_awareness()    # без исключений
