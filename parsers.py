@@ -283,3 +283,40 @@ def parse_spectrum_csv(path) -> SpectrumData:
     if not curves:
         errors.append("строки *Spec не найдены — это не файл спектров")
     return SpectrumData(str(path), grid, curves, warnings, errors)
+
+
+# --- Парсер DAT (задача 3, этап 2) -------------------------------------------
+
+def parse_dat(path) -> DatData:
+    """Разбирает 261225_01.dat: записи int32 + float64 по 12 байт (А.3).
+
+    Размер файла должен быть кратен 12; остаток фиксируется предупрежде-
+    нием и игнорируется. Однородность контролируется по индексам: разрыв
+    нумерации — предупреждение (одним сообщением), разбор продолжается.
+    """
+    data = Path(path).read_bytes()
+    warnings: List[str] = []
+    errors: List[str] = []
+
+    n_complete = len(data) // RECORD_DAT.size
+    if len(data) % RECORD_DAT.size:
+        warnings.append(
+            f"размер файла {len(data)} байт не кратен {RECORD_DAT.size} — "
+            f"лишние {len(data) % RECORD_DAT.size} байт игнорируются")
+
+    records: List[Tuple[int, float]] = []
+    breaks = 0
+    previous: Optional[int] = None
+    for index, value in RECORD_DAT.iter_unpack(data[:n_complete * RECORD_DAT.size]):
+        records.append((index, value))
+        if previous is not None and index != previous + 1:
+            breaks += 1
+        previous = index
+
+    if breaks:
+        warnings.append(
+            f"последовательность индексов прерывается в {breaks} записях — "
+            f"ожидалось монотонное следование +1 (А.3)")
+    if not records:
+        errors.append("файл не содержит записей по 12 байт")
+    return DatData(str(path), records, warnings, errors)
