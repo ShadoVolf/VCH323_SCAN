@@ -15,6 +15,8 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.templating import Jinja2Templates
@@ -27,7 +29,17 @@ TEMPLATES = Jinja2Templates(directory=str(BASE_DIR / "templates"))
 
 APP_VERSION = "0.1.0-dev"
 
-app = FastAPI(title="VCH325-WEB", version=APP_VERSION, docs_url="/api/docs")
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    """Старт процесса: метка времени запуска (конфиг уже загружен в init_app)."""
+    if STATE["started_at"] is None:
+        STATE["started_at"] = datetime.now()
+    yield
+
+
+app = FastAPI(title="VCH325-WEB", version=APP_VERSION, docs_url="/api/docs",
+              lifespan=lifespan)
 
 # Глобальное состояние приложения (пополняется на следующих этапах)
 STATE = {
@@ -38,13 +50,6 @@ STATE = {
     "scheduler_status": "остановлен",  # Этап 6: состояние планировщика
     "vch_window_status": "не проверялся",  # Этап 3: окно ПО VCH325
 }
-
-
-@app.on_event("startup")
-async def _startup() -> None:
-    """Конфигурация и журналирование при старте процесса (кроме режима --no-background)."""
-    if STATE["started_at"] is None:
-        STATE["started_at"] = datetime.now()
 
 
 def init_app(no_background: bool = False) -> dict:
