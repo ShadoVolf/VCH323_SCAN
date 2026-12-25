@@ -1,0 +1,80 @@
+"""Тесты парсера CSV спектров — этап 2, задача 2 (раздел 9.3, А.2 и А.6).
+
+Эталон — таблица 29: 6 строк по 7 364 значения, сетка 0.00625…99937.5 Гц,
+контрольные первые/последние значения кривых REF1-DUT, REF2-DUT, DUT.
+"""
+import parsers
+
+
+def test_spectrum_control_values(spectrum_file):
+    """25_12_26.csv: структура и контрольные значения таблицы 29."""
+    data = parsers.parse_spectrum_csv(spectrum_file)
+    assert data.errors == []
+    assert data.warnings == []
+    assert data.grid is not None
+    assert len(data.grid) == 7364
+    assert data.grid[0] == 0.00625           # минимум сетки
+    assert data.grid[-1] == 99937.5          # максимум сетки
+    assert set(data.curves) == {"REF1-DUT", "REF2-DUT", "DUT"}
+    assert data.points_per_curve == 7364
+
+
+def test_spectrum_curve_endpoints(spectrum_file):
+    """Контрольные значения кривых: первые и последние значения строк Spec."""
+    data = parsers.parse_spectrum_csv(spectrum_file)
+    assert data.curves["REF1-DUT"][0] == -22.4485
+    assert data.curves["REF1-DUT"][-1] == -151.696
+    assert data.curves["REF2-DUT"][0] == -15.2208
+    assert data.curves["DUT"][0] == -18.8818
+    assert data.curves["DUT"][-1] == -173.752
+
+
+def test_spectrum_trailing_empty_field_ignored(spectrum_file):
+    """А.5.2: пустое поле в конце строки не попадает в значения."""
+    data = parsers.parse_spectrum_csv(spectrum_file)
+    # 7364 значения, а не 7365: артефакт экспорта отброшен
+    assert all(len(c) == 7364 for c in data.curves.values())
+    assert data.warnings == []
+
+
+def test_spectrum_grid_is_logarithmic(spectrum_file):
+    """А.2: сетка частот логарифмическая — примерно равные шаги по log10."""
+    import math
+    data = parsers.parse_spectrum_csv(spectrum_file)
+    grid = data.grid
+    assert grid[1] / grid[0] == grid[-1] / grid[-2]
+    assert math.isclose(grid[100] / grid[99], grid[200] / grid[199],
+                        rel_tol=1e-6)
+
+
+def test_spectrum_missing_f_row_warns(tmp_path):
+    """Кривая без строки частот — предупреждение, разбор продолжается."""
+    path = tmp_path / "spec.csv"
+    path.write_text("REF1-DUTF;1.0;10.0;100.0;\n"
+                    "REF1-DUTSpec;-20.0;-40.0;-60.0;\n"
+                    "DUTSpec;-10.0;-30.0;-50.0;\n",
+                    encoding="utf-8")
+    data = parsers.parse_spectrum_csv(path)
+    assert "DUT" in data.curves
+    assert any("DUTF" in w for w in data.warnings)
+    assert data.errors == []
+
+
+def test_spectrum_length_mismatch_warns(tmp_path):
+    """Несовпадение длин сетки и уровней — предупреждение."""
+    path = tmp_path / "spec.csv"
+    path.write_text("DUTF;1.0;10.0;\nDUTSpec;-1.0;-2.0;-3.0;\n",
+                    encoding="utf-8")
+    data = parsers.parse_spectrum_csv(path)
+    assert "DUT" in data.curves
+    assert any("не совпадает с сеткой" in w for w in data.warnings)
+
+
+def test_spectrum_not_a_spectrum_is_error(tmp_path):
+    """Файл без строк *Spec — понятная ошибка, не исключение."""
+    path = tmp_path / "not.csv"
+    path.write_text("a;1;\nb;2;\n", encoding="utf-8")
+    data = parsers.parse_spectrum_csv(path)
+    assert data.curves == {}
+    assert data.errors
+    assert "*Spec" in data.errors[0]

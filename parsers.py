@@ -221,3 +221,65 @@ def parse_channel_txt(path) -> ChannelData:
     if not values:
         errors.append("не распознано ни одного значения отсчёта")
     return ChannelData(str(path), values, indices, warnings, errors)
+
+
+# --- Парсер CSV спектров (задача 2, этап 2) ----------------------------------
+
+def parse_spectrum_csv(path) -> SpectrumData:
+    """Разбирает 25_12_26.csv: 6 строк «имя;значение;…;» через «;» (А.2).
+
+    Строки *F — сетки частот, строки *Spec — уровни в дБ; кривая REF1-DUT
+    связывается со строкой REF1-DUTF и т. д. Пустое поле в конце строки —
+    артефакт экспорта и игнорируется (А.5.2); несовпадение длин сетки и
+    уровней фиксируется предупреждением, разбор продолжается.
+    """
+    text, warnings = read_text(path)
+    rows: Dict[str, List[float]] = {}
+    order: List[str] = []
+    errors: List[str] = []
+
+    for lineno, raw in enumerate(text.splitlines(), 1):
+        line = raw.strip()
+        if not line:
+            continue
+        fields = line.split(";")
+        name = fields[0].strip()
+        if not name:
+            warnings.append(f"строка {lineno}: пустое имя строки")
+            continue
+        values: List[float] = []
+        for field in fields[1:]:
+            field = field.strip()
+            if not field:
+                continue                      # пустое поле в конце — А.5.2
+            try:
+                values.append(float(field))
+            except ValueError:
+                warnings.append(f"строка {lineno} ({name}): значение "
+                                f"не распознано: {field[:24]!r}")
+        if name in rows:
+            warnings.append(f"строка {lineno}: повтор имени строки {name}")
+        rows[name] = values
+        order.append(name)
+
+    curves: Dict[str, List[float]] = {}
+    grid: Optional[List[float]] = None
+    for name in order:
+        if not name.endswith("Spec"):
+            continue
+        base = name[:-len("Spec")]            # REF1-DUTSpec → REF1-DUT
+        f_row = rows.get(base + "F")
+        if f_row is None:
+            warnings.append(f"кривая {base}: не найдена строка частот "
+                            f"{base}F — сетка не привязана")
+        elif len(f_row) != len(rows[name]):
+            warnings.append(
+                f"кривая {base}: число значений ({len(rows[name])}) "
+                f"не совпадает с сеткой ({len(f_row)})")
+        curves[base] = rows[name]
+        if grid is None and f_row:
+            grid = f_row
+
+    if not curves:
+        errors.append("строки *Spec не найдены — это не файл спектров")
+    return SpectrumData(str(path), grid, curves, warnings, errors)
