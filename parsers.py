@@ -424,3 +424,78 @@ def map_sessions_to_dat(inf: InfData, dat: DatData
             continue
         result.append((record, dat.records[begin // 12:end // 12]))
     return result
+
+
+# --- Сверка с контрольными значениями (задача 5, этап 2) --------------------
+
+def check_control_values(ch0: ChannelData, ch1: ChannelData,
+                         spec: SpectrumData, dat: DatData,
+                         inf: InfData) -> List[str]:
+    """Сверяет пять разобранных файлов с контрольными значениями (А.6).
+
+    Возвращает список расхождений (пустой список — полное совпадение с
+    таблицей 29). Используется эталонными тестами и пригодится при вводе в
+    эксплуатацию для проверки новых файлов ПО VCH325.
+    """
+    problems: List[str] = []
+
+    for channel, expected, name in ((ch0, CONTROL_VALUES["ch0"], "ch0"),
+                                    (ch1, CONTROL_VALUES["ch1"], "ch1")):
+        if channel.count != expected["count"]:
+            problems.append(f"{name}: число значений {channel.count}, "
+                            f"ожидалось {expected['count']}")
+        for position, key in ((0, "first"), (5, "sixth"), (-1, "last")):
+            if channel.values[position] != expected[key]:
+                problems.append(f"{name}: {key} значение "
+                                f"{channel.values[position]}, ожидалось "
+                                f"{expected[key]}")
+
+    csv = CONTROL_VALUES["csv"]
+    if spec.grid is None:
+        problems.append("csv: сетка частот отсутствует")
+    else:
+        if len(spec.grid) != csv["values_per_row"]:
+            problems.append(f"csv: точек в сетке {len(spec.grid)}, "
+                            f"ожидалось {csv['values_per_row']}")
+        if spec.grid[0] != csv["f_min"]:
+            problems.append(f"csv: минимум сетки {spec.grid[0]}, ожидался "
+                            f"{csv['f_min']}")
+        if spec.grid[-1] != csv["f_max"]:
+            problems.append(f"csv: максимум сетки {spec.grid[-1]}, ожидался "
+                            f"{csv['f_max']}")
+    if len(spec.curves) != 3:
+        problems.append(f"csv: кривых {len(spec.curves)}, ожидалось 3")
+    for curve, checks in (("REF1-DUT", ("first", "last")),
+                          ("REF2-DUT", ("first",)),
+                          ("DUT", ("first", "last"))):
+        values = spec.curves.get(curve)
+        if values is None:
+            problems.append(f"csv: кривая {curve} отсутствует")
+            continue
+        for position, key in ((0, "first"), (-1, "last")):
+            if key in checks and values[position] != CONTROL_VALUES["csv"][curve][key]:
+                problems.append(
+                    f"csv: {curve} {key} = {values[position]}, ожидалось "
+                    f"{CONTROL_VALUES['csv'][curve][key]}")
+
+    dat_expected = CONTROL_VALUES["dat"]
+    if dat.n_records != dat_expected["records"]:
+        problems.append(f"dat: записей {dat.n_records}, ожидалось "
+                        f"{dat_expected['records']}")
+    if not dat.records or dat.records[0][0] != dat_expected["rec0_index"] \
+            or dat.records[0][1] != dat_expected["rec0_value"]:
+        problems.append("dat: запись 0 не совпадает с таблицей 29 "
+                        "(ожидалось (0; 83.6844))")
+
+    inf_expected = CONTROL_VALUES["inf"]
+    if len(inf.records) != inf_expected["records"]:
+        problems.append(f"inf: записей {len(inf.records)}, ожидалось "
+                        f"{inf_expected['records']}")
+    else:
+        fields = inf.records[1].int_fields + inf.records[2].int_fields
+        for value in inf_expected["int32_fields_23"]:
+            if value not in fields:
+                problems.append(f"inf: int32-поле {value} не найдено "
+                                f"в записях 2–3")
+
+    return problems
