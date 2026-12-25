@@ -5,14 +5,14 @@
 планировщик.
 
 Текущее состояние (этап 1): каркас приложения — конфигурация
-settings.cfg, журналирование, FastAPI-сервер с панелью-заглушкой и
-GET /healthz. Приложение стартует даже при недоступном MySQL
-(задача 4 — состояние БД выводится на панель); фоновые потоки и
-аргумент --no-background — задача 5.
+settings.cfg, журналирование, FastAPI-сервер с панелью и GET /healthz,
+состояние MySQL на панели (задача 4), режим --no-background (задача 5).
+Приложение стартует даже при недоступном MySQL.
 """
 
 from __future__ import annotations
 
+import argparse
 import logging
 import logging.handlers
 import sys
@@ -31,8 +31,11 @@ logger = logging.getLogger(APP_NAME)
 
 # Текущие настройки: заполняются при первом обращении (ensure_settings).
 settings: Dict[str, str] = {}
-# Альтернативный путь к settings.cfg (аргумент --config появится в задаче 5).
+# Альтернативный путь к settings.cfg (аргумент --config).
 settings_path: Optional[Path] = None
+# Режим отладки без фоновых потоков (--no-background, задача 5):
+# для локальной разработки; фоновые потоки подключаются на этапах 4–6.
+no_background_mode: bool = False
 
 
 # --- Журналирование (этап 1, задача 2) ------------------------------------
@@ -110,21 +113,48 @@ def panel(request: Request):
         "version": APP_VERSION,
         "db_ok": db_ok,
         "db_message": db_message,
+        "no_background": no_background_mode,
     })
 
 
 # --- Запуск -----------------------------------------------------------------
 
+def _build_parser() -> argparse.ArgumentParser:
+    """Аргументы командной строки (задача 5)."""
+    parser = argparse.ArgumentParser(
+        prog="webapp.py",
+        description="VCH325-WEB — веб-интерфейс управления измерениями VCH-325")
+    parser.add_argument(
+        "--no-background", action="store_true",
+        help="режим отладки: без фоновых потоков (для локальной разработки)")
+    parser.add_argument(
+        "--config", default=None, metavar="FILE",
+        help="путь к settings.cfg (по умолчанию — рядом с webapp.py)")
+    parser.add_argument(
+        "--host", default=None, help="адрес веб-интерфейса (из settings.cfg)")
+    parser.add_argument(
+        "--port", default=None, type=int, help="порт веб-интерфейса (из settings.cfg)")
+    return parser
+
+
 def main(argv=None) -> int:
+    global no_background_mode, settings_path
+    args = _build_parser().parse_args(argv)
+    no_background_mode = bool(args.no_background)
+    if args.config:
+        settings_path = Path(args.config)
     setup_logging()
     s = ensure_settings()
     logger.info("%s v%s — запуск (ключей настроек: %d)",
                 APP_NAME, APP_VERSION, len(s))
+    if no_background_mode:
+        logger.info("Режим отладки: --no-background — фоновые потоки "
+                    "не запускаются (этапы 4–6)")
     if not config_loader.get_bool(s, "web_enabled", True):
         logger.error("Веб-интерфейс выключен (web_enabled=0) — выход")
         return 1
-    host = s.get("web_host", "0.0.0.0")
-    port = config_loader.get_int(s, "web_port", 8000)
+    host = args.host or s.get("web_host", "0.0.0.0")
+    port = args.port or config_loader.get_int(s, "web_port", 8000)
     logger.info("Веб-интерфейс: http://%s:%d", host, port)
     import uvicorn
     uvicorn.run(app, host=host, port=port, log_level="warning")
