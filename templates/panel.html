@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ app_name }} — панель управления</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <div class="brand">{{ app_name }} <span class="version">v{{ version }}</span></div>
+  <div class="subtitle">Управление измерениями компаратора-анализатора фазового VCH-325</div>
+</header>
+<main>
+  <section class="card">
+    <h2>Состояние</h2>
+    <table class="state">
+      <tr><th>Веб-сервер</th><td class="ok">работает</td></tr>
+      <tr><th>MySQL</th><td class="{{ 'ok' if db_ok else 'err' }}">{{ db_message | default('проверка подключения — этап 1, задача 4') }}</td></tr>
+      <tr><th>Фоновые потоки</th><td>{% if no_background %}выключены (--no-background){% else %}каркас — подключаются на этапах 3–6{% endif %}</td></tr>
+    </table>
+  </section>
+  <section class="card">
+    <h2>Панель управления</h2>
+    <p class="note">Кнопки «Старт»/«Стоп», выбор режима и текущие значения появятся
+    на этапе 8 плана разработки (раздел 9.9). Сейчас это заглушка этапа 1.</p>
+  </section>
+  <p><a href="/healthz">/healthz</a> — проверка живости процесса (мониторинг, автозапуск).</p>
+</main>
+<footer>
+  <a href="https://github.com/ShadoVolf/VCH323_SCAN/blob/develop/DEVELOPMENT_PLAN.md">План разработки</a>
+  · этапы 0–1: каркас
+</footer>
+</body>
+</html>

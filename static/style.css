@@ -1,0 +1,32 @@
+/* VCH325-WEB — минимальный стиль каркаса (этап 1).
+   Полный интерфейс — этап 8 плана разработки. */
+:root { --ok: #2e7d32; --err: #c62828; --brand: #1a237e; }
+
+body {
+  font-family: "Segoe UI", system-ui, sans-serif;
+  margin: 0; background: #f5f6f8; color: #222;
+}
+header { background: var(--brand); color: #fff; padding: 16px 24px; }
+.brand { font-size: 1.35rem; font-weight: 600; }
+.version { opacity: .7; font-size: .8em; font-weight: 400; }
+.subtitle { opacity: .8; font-size: .85rem; margin-top: 4px; }
+
+main { padding: 24px; max-width: 880px; margin: 0 auto; }
+.card {
+  background: #fff; border-radius: 8px; padding: 16px 20px; margin-bottom: 16px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .12);
+}
+.card h2 { margin: 0 0 12px; font-size: 1.05rem; }
+
+table.state { border-collapse: collapse; }
+table.state th {
+  text-align: left; padding: 6px 18px 6px 0; color: #555;
+  font-weight: 600; white-space: nowrap;
+}
+table.state td { padding: 6px 0; }
+td.ok { color: var(--ok); }
+td.err { color: var(--err); }
+
+.note { color: #777; font-size: .85rem; }
+footer { padding: 16px 24px; color: #888; font-size: .8rem; }
+a { color: var(--brand); }

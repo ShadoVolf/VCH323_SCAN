@@ -4,9 +4,11 @@
 автоматизация окна, захват скринов, мониторинг папки данных,
 планировщик.
 
-Текущее состояние (этап 1, задача 2): настроено журналирование —
-консоль + файл logs/vch325-web.log с ротацией. Веб-сервер и панель —
-задача 3.
+Текущее состояние (этап 1): каркас приложения — конфигурация
+settings.cfg, журналирование, FastAPI-сервер с панелью-заглушкой и
+GET /healthz. Приложение стартует даже при недоступном MySQL
+(состояние БД выводится на панель — задача 4; фоновые потоки и
+аргумент --no-background — задача 5).
 """
 
 from __future__ import annotations
@@ -72,13 +74,52 @@ def ensure_settings() -> Dict[str, str]:
     return settings
 
 
+# --- Веб-приложение (этап 1, задача 3) --------------------------------------
+
+from fastapi import FastAPI, Request  # noqa: E402
+from fastapi.staticfiles import StaticFiles  # noqa: E402
+from fastapi.templating import Jinja2Templates  # noqa: E402
+
+app = FastAPI(
+    title=APP_NAME,
+    version=APP_VERSION,
+    description="Управление измерениями компаратора-анализатора фазового VCH-325",
+)
+templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
+app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static")
+
+
+@app.get("/healthz")
+def healthz():
+    """Живость процесса — для мониторинга и автозапуска (раздел 8 плана)."""
+    return {"ok": True, "app": APP_NAME, "version": APP_VERSION}
+
+
+@app.get("/")
+def panel(request: Request):
+    """Панель управления — заглушка этапа 1 (полная — этап 8)."""
+    ensure_settings()
+    return templates.TemplateResponse(request, "panel.html", {
+        "app_name": APP_NAME,
+        "version": APP_VERSION,
+    })
+
+
+# --- Запуск -----------------------------------------------------------------
+
 def main(argv=None) -> int:
-    """Заглушка до задач 3–5: проверка журналирования и конфигурации."""
     setup_logging()
     s = ensure_settings()
-    logger.info("%s v%s — каркас: журналирование настроено", APP_NAME, APP_VERSION)
-    logger.info("Настроек прочитано: %d (пример: web_port=%s)",
-                len(s), s.get("web_port"))
+    logger.info("%s v%s — запуск (ключей настроек: %d)",
+                APP_NAME, APP_VERSION, len(s))
+    if not config_loader.get_bool(s, "web_enabled", True):
+        logger.error("Веб-интерфейс выключен (web_enabled=0) — выход")
+        return 1
+    host = s.get("web_host", "0.0.0.0")
+    port = config_loader.get_int(s, "web_port", 8000)
+    logger.info("Веб-интерфейс: http://%s:%d", host, port)
+    import uvicorn
+    uvicorn.run(app, host=host, port=port, log_level="warning")
     return 0
 
 
