@@ -268,3 +268,24 @@ class VchControl:
             return MeasurementState(
                 None, None,
                 "текст состояния «Измерение: …» в окне ПО VCH325 не найден")
+
+    # -- Захват изображения окна (задача 5; screen_grab — этап 4) ------------
+
+    def capture_window_png(self, out_path) -> str:
+        """Сохраняет снимок окна ПО VCH325 в PNG; возвращает путь (задача 5).
+
+        Снимок берётся системными средствами pywinauto
+        (capture_as_image) — окно не обязано быть на переднем плане.
+        Каталог создаётся при необходимости. Используется screen_grab
+        на этапе 4 (таймер screenshot_interval_s) и кнопкой «снять скрин
+        сейчас» (этап 8).
+        """
+        from pathlib import Path
+        with self._lock:
+            window = self.find_window()
+            image = window.capture_image()
+            out = Path(out_path)
+            out.parent.mkdir(parents=True, exist_ok=True)
+            image.save(out)
+            logger.info("Скрин окна ПО VCH325: %s", out)
+            return str(out)

@@ -266,3 +266,38 @@ def test_permanently_busy_window_reports_error():
 def test_dpi_awareness_call_is_safe():
     """SetProcessDpiAwareness не падает на любой платформе (тихий провал)."""
     vch_control.VchControl._ensure_dpi_awareness()    # без исключений
+
+
+# --- Задача 5: захват изображения окна ----------------------------------------
+
+def test_capture_window_png_creates_file(tmp_path):
+    """Снимок окна сохраняется в PNG — основа screen_grab (этап 4)."""
+    window = FakeWindow(VCH_TITLE)
+    control = make_control(FakeBackend([window]))
+    out = tmp_path / "sub" / "screen.png"
+    result = control.capture_window_png(out)
+    assert result == str(out)
+    assert out.is_file()
+    assert out.stat().st_size > 0                 # не пустой PNG
+    assert window.captured == 1
+
+    from PIL import Image
+    with Image.open(out) as img:
+        assert img.format == "PNG"
+        assert img.size == (16, 12)                # содержимое снимка
+
+
+def test_capture_serialized_with_clicks(tmp_path):
+    """Захват и клики идут через общий замок (раздел 4.4)."""
+    start = FakeButton("Старт", delay=0.03)
+    window = FakeWindow(VCH_TITLE, buttons={"Старт": start})
+    control = make_control(FakeBackend([window]), vch_click_pause_ms=0)
+    threads = [threading.Thread(target=control.click_start) for _ in range(3)]
+    threads.append(threading.Thread(
+        target=control.capture_window_png, args=(tmp_path / "s.png",)))
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert start.max_active == 1
+    assert window.captured == 1
