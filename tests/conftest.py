@@ -12,18 +12,26 @@ import pytest  # noqa: E402
 
 
 @pytest.fixture()
-def client(monkeypatch):
+def client(monkeypatch, tmp_path):
     """TestClient веб-приложения с настройками-заглушками из умолчаний.
 
     Параметры подключения к MySQL — заглушки («указать_хост»), поэтому
     панель показывает «не настроена», никаких подключений и файлов
     settings.cfg в репозитории тесты не создают. Кэш проверки БД
-    сбрасывается — тесты веб-приложения не зависят от других тестов.
+    сбрасывается, локальный резерв SQLite переносится во временный
+    каталог — тесты не зависят друг от друга и не трогают репозиторий.
     """
     import config_loader
     import db
     import webapp
-    monkeypatch.setattr(webapp, "settings", dict(config_loader.DEFAULTS))
+    s = dict(config_loader.DEFAULTS)
+    s["sqlite_path"] = str(tmp_path / "vch325_local.db")
+    monkeypatch.setattr(webapp, "settings", s)
+    monkeypatch.setattr(webapp, "settings_path", tmp_path / "settings.cfg")
+    monkeypatch.setattr(webapp, "_local_db", None)
+    monkeypatch.setattr(webapp, "_local_db_error", False)
     monkeypatch.setattr(db, "_cache", {"ts": 0.0, "ok": False, "message": ""})
     from fastapi.testclient import TestClient
-    return TestClient(webapp.app)
+    yield TestClient(webapp.app)
+    if webapp._local_db is not None:
+        webapp._local_db.close()

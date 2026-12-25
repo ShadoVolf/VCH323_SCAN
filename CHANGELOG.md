@@ -42,3 +42,4 @@
   в таблице vch325_sync_state; столбец sqlite_rowid в таблицах MySQL.
 - Ключи sqlite_enabled, sqlite_path, sqlite_sync_batch в settings.cfg
   (раздел 6, план v1.1); config_loader.resolve_path() для путей настроек.
+- Задача 7.6: local_db.py — схема MySQL-таблиц в SQLite (8 таблиц + vch325_sync_state), режим WAL, потокобезопасность (соединение на поток, реестр для close), батч-запись, курсоры синхронизации; webapp пишет события в резерв при запуске; тесты.

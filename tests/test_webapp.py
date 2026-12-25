@@ -62,3 +62,27 @@ def test_panel_shows_no_background_mode(client, monkeypatch):
     assert response.status_code == 200
     assert "no-background" in response.text
 
+
+
+def test_local_reserve_started_and_events_logged(client):
+    """Задача 7.6 (план v1.1): резерв инициализируется, события дублируются."""
+    import webapp
+    local = webapp.get_local_db()
+    assert local is not None
+    events = local.recent_events()
+    assert any("Запуск VCH325-WEB" in str(e["message"]) for e in events)
+
+
+def test_local_reserve_disabled_by_key(monkeypatch, tmp_path):
+    """sqlite_enabled=0 — резерва нет, приложение продолжает работать."""
+    import config_loader
+    import webapp
+    s = dict(config_loader.DEFAULTS)
+    s["sqlite_enabled"] = "0"
+    s["sqlite_path"] = str(tmp_path / "off.db")
+    monkeypatch.setattr(webapp, "settings", s)
+    monkeypatch.setattr(webapp, "settings_path", tmp_path / "settings.cfg")
+    monkeypatch.setattr(webapp, "_local_db", None)
+    monkeypatch.setattr(webapp, "_local_db_error", False)
+    assert webapp.get_local_db() is None
+    assert not (tmp_path / "off.db").exists()

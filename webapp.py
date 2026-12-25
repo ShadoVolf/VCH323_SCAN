@@ -16,11 +16,13 @@ import argparse
 import logging
 import logging.handlers
 import sys
+import threading
 from pathlib import Path
 from typing import Dict, Optional
 
 import config_loader
 import db
+import local_db
 
 APP_NAME = "VCH325-WEB"
 APP_VERSION = "0.1.0"
@@ -76,6 +78,52 @@ def ensure_settings() -> Dict[str, str]:
         path = settings_path or (BASE_DIR / "settings.cfg")
         settings.update(config_loader.load_settings(str(path)))
     return settings
+
+
+# --- Локальный резерв SQLite (план v1.1, задачи 7.6–7.8) ------------------
+
+_local_db: Optional[local_db.LocalDB] = None
+_local_db_error: bool = False
+_local_db_lock = threading.Lock()
+
+
+def get_local_db() -> Optional[local_db.LocalDB]:
+    """Локальная база-резерв: создаётся при первом обращении, один на процесс.
+
+    Ключ sqlite_enabled=0 выключает резерв. Ошибки (каталог недоступен,
+    файл испорчен) не прерывают приложение: фиксируются в журнале и панели,
+    повторные попытки не спамятся до перезапуска (NFR-03).
+    """
+    global _local_db, _local_db_error
+    if _local_db is not None:
+        return _local_db
+    if _local_db_error:
+        return None
+    with _local_db_lock:
+        if _local_db is not None:
+            return _local_db
+        if _local_db_error:
+            return None
+        s = ensure_settings()
+        base = str(settings_path.parent) if settings_path else str(BASE_DIR)
+        try:
+            local = local_db.open_local_db(s, base_dir=base)
+        except local_db.LocalDBError as exc:
+            logger.error("Локальный резерв SQLite: %s", exc)
+            _local_db_error = True
+            return None
+        if local is None:
+            logger.warning("Локальный резерв SQLite выключен (sqlite_enabled=0)")
+            _local_db_error = True
+            return None
+        _local_db = local
+        try:
+            local.add_event("INFO", APP_NAME,
+                            f"Запуск {APP_NAME} v{APP_VERSION}")
+        except local_db.LocalDBError as exc:
+            logger.error("Локальный резерв SQLite: %s", exc)
+        logger.info("Локальный резерв SQLite: %s", local.path)
+        return _local_db
 
 
 # --- Веб-приложение (этап 1, задача 3) --------------------------------------
@@ -147,6 +195,7 @@ def main(argv=None) -> int:
     s = ensure_settings()
     logger.info("%s v%s — запуск (ключей настроек: %d)",
                 APP_NAME, APP_VERSION, len(s))
+    get_local_db()  # локальный резерв (план v1.1) — инициализация и журнал
     if no_background_mode:
         logger.info("Режим отладки: --no-background — фоновые потоки "
                     "не запускаются (этапы 4–6)")
