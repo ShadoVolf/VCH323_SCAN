@@ -40,8 +40,8 @@ def test_spectrum_trailing_empty_field_ignored(spectrum_file):
 def test_spectrum_grid_is_logarithmic(spectrum_file):
     """А.2: сетка частот логарифмическая — равные шаги по log10.
 
-    Значения записаны с 6 значащими цифрами (формат экспорта), поэтому
-    допускается относительная погрешность шага 1e-4.
+    Значения записаны с 6 значащими цифрами (формат экспорта): погрешность
+    шага логарифма до ~5e-4, поэтому допуск 2e-3.
     """
     import math
     data = parsers.parse_spectrum_csv(spectrum_file)
@@ -50,8 +50,8 @@ def test_spectrum_grid_is_logarithmic(spectrum_file):
     step_a = math.log10(grid[100]) - math.log10(grid[99])
     step_b = math.log10(grid[4000]) - math.log10(grid[3999])
     step_c = math.log10(grid[-1]) - math.log10(grid[-2])
-    assert math.isclose(step_a, step_b, rel_tol=1e-4)
-    assert math.isclose(step_a, step_c, rel_tol=1e-4)
+    assert math.isclose(step_a, step_b, rel_tol=2e-3)
+    assert math.isclose(step_a, step_c, rel_tol=2e-3)
 
 
 def test_spectrum_missing_f_row_warns(tmp_path):
