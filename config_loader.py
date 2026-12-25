@@ -127,12 +127,13 @@ def load_config(path: str | Path = CONFIG_PATH, *, write_missing: bool = True) -
     """
     path = Path(path)
     existed = path.is_file()
-    values: Dict[str, str] = dict(DEFAULTS)
+    stored: Dict[str, str] = {}
     if existed:
         stored = _parse_flat_file(path)
-        values.update(stored)
+    values: Dict[str, str] = dict(DEFAULTS)
+    values.update(stored)
 
-    missing = [k for k in DEFAULTS if k not in values]
+    missing = [k for k in DEFAULTS if k not in stored]
     if write_missing and (not existed or missing):
         _write_config(path, values)
         if not existed:
