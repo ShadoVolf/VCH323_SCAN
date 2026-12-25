@@ -15,10 +15,14 @@ def test_first_run_creates_file_with_all_keys(tmp_path):
     for key in config_loader.DEFAULTS:
         assert f"{key}=" in text, f"в файле нет ключа {key}"
         assert key in cfg
-    assert len(config_loader.DEFAULTS) == 31  # раздел 6: 31 ключ
+    assert len(config_loader.DEFAULTS) == 34  # раздел 6 (v1.1): 31 + 3 ключа sqlite_*
     assert cfg["database"] == "vch325"
     assert cfg["vch_window_title"] == "Программа компаратора-анализатора фазового"
     assert cfg["data_dir"] == r"C:\VCH325\Data"
+    assert cfg["sqlite_enabled"] == "1"
+    assert cfg["sqlite_path"] == r".\vch325_local.db"
+    assert cfg["sqlite_sync_batch"] == "500"
+    assert "# Локальная база SQLite" in text
 
 
 def test_file_contains_group_and_key_comments(tmp_path):
@@ -118,3 +122,23 @@ def test_is_placeholder_and_db_configured():
     assert config_loader.db_configured(s) is False
     s.update({"host": "MES1", "user": "u", "password": "p"})
     assert config_loader.db_configured(s) is True
+
+
+def test_resolve_path_variants():
+    """План v1.1: относительные пути — от каталога приложения; абсолютные как есть."""
+    base = "/opt/vch325"
+    assert config_loader.resolve_path(r".\vch325_local.db", base) == "/opt/vch325/vch325_local.db"
+    assert config_loader.resolve_path("./screens", base) == "/opt/vch325/screens"
+    assert config_loader.resolve_path("screens/x", base) == "/opt/vch325/screens/x"
+    assert config_loader.resolve_path(r"C:\VCH325\Data", base) == r"C:\VCH325\Data"
+    assert config_loader.resolve_path("\\\\server\\share", base) == "\\\\server\\share"
+    assert config_loader.resolve_path("/etc/app", base) == "/etc/app"
+
+
+def test_sqlite_path_helper():
+    """План v1.1: путь к локальной базе из настроек, с умолчанием."""
+    s = dict(config_loader.DEFAULTS)
+    p = config_loader.sqlite_path(s, base_dir="/tmp/xyz")
+    assert p.endswith("vch325_local.db")
+    assert p.startswith("/tmp/xyz")
+    assert config_loader.sqlite_path({"sqlite_path": "/data/reserve.db"}, "/tmp") == "/data/reserve.db"

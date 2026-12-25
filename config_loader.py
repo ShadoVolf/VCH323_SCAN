@@ -34,6 +34,10 @@ _DEFAULTS: List[Tuple[str, str, Optional[str]]] = [
     ("password", "указать_пароль", None),
     ("database", "vch325", None),
     ("charset", "cp1251", None),
+    # Локальная база SQLite (резерв результатов; перезапись в MySQL — по команде)
+    ("sqlite_enabled", "1", None),
+    ("sqlite_path", r".\vch325_local.db", None),
+    ("sqlite_sync_batch", "500", "строк за пакет перезаписи в MySQL"),
     # Веб-интерфейс
     ("web_enabled", "1", None),
     ("web_host", "0.0.0.0", None),
@@ -73,6 +77,8 @@ DEFAULTS: Dict[str, str] = {key: value for key, value, _ in _DEFAULTS}
 _GROUPS: List[Tuple[str, Tuple[str, ...]]] = [
     ("Подключение к MySQL (тот же сервер, что у TCH2200)",
      ("host", "port", "user", "password", "database", "charset")),
+    ("Локальная база SQLite (резерв результатов; перезапись в MySQL — по команде)",
+     ("sqlite_enabled", "sqlite_path", "sqlite_sync_batch")),
     ("Веб-интерфейс", ("web_enabled", "web_host", "web_port")),
     ("Штатная программа VCH325 (автоматизация окна)",
      ("vch_window_title", "vch_btn_start", "vch_btn_stop",
@@ -259,3 +265,30 @@ def is_placeholder(value) -> bool:
 def db_configured(settings: Dict[str, str]) -> bool:
     """Заполнены ли параметры подключения к MySQL (host, user, password)."""
     return all(not is_placeholder(settings.get(k)) for k in ("host", "user", "password"))
+
+
+# --- Пути из настроек (план v1.1) -------------------------------------------
+
+def resolve_path(value: str, base_dir: Optional[str] = None) -> str:
+    """Абсолютный путь из значения настроек (sqlite_path, screens_dir и др.).
+
+    Относительные пути — в том числе в стиле Windows «.\\vch325_local.db» —
+    разрешаются относительно каталога приложения (рядом с исполняемым
+    файлом, раздел 6 плана). Абсолютные пути Windows («C:\\…», «\\\\сервер»)
+    и POSIX возвращаются без изменений, поэтому конфиг с машины стенда
+    переносится без правок.
+    """
+    text = str(value).strip()
+    if (os.path.isabs(text)
+            or re.match(r"^[A-Za-z]:[\\/]", text)
+            or text.startswith("\\\\")
+            or text.startswith("//")):
+        return text
+    base = base_dir or os.path.dirname(os.path.abspath(__file__))
+    return os.path.join(base, text.lstrip("./\\"))
+
+
+def sqlite_path(settings: Dict[str, str], base_dir: Optional[str] = None) -> str:
+    """Путь к файлу локальной базы SQLite (ключ sqlite_path, план v1.1)."""
+    return resolve_path(settings.get("sqlite_path", r".\vch325_local.db"),
+                        base_dir)
