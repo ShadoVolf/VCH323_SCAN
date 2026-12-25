@@ -1,0 +1,27 @@
+# Python — артефакты и окружение (этап 0, задача 1)
+__pycache__/
+*.py[cod]
+*.egg-info/
+venv/
+.venv/
+
+# Тесты и сборка (PyInstaller — этап 10)
+.pytest_cache/
+build/
+dist/
+*.spec-build
+
+# Рабочие данные приложения (раздел 6 плана разработки)
+screens/
+archive/
+logs/
+
+# Локальная конфигурация: создаётся при первом запуске,
+# содержит пароль подключения к MySQL (NFR-06 — секреты не в репозитории)
+settings.cfg
+
+# ОС и редакторы
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
