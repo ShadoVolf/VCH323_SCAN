@@ -86,15 +86,17 @@ def test_cli_successful_sync(tmp_path, capsys, monkeypatch):
 
     monkeypatch.setattr(db, "MySQL", FakeMy)
     _fill_reserve(tmp_path, n_events=4)
-    assert db_sync.main(["--config", _write_cfg(tmp_path)]) == 0
+    # параметры заполнены (db_configured), сервер подменён — успешный перенос
+    cfg = _write_cfg(tmp_path, extra="host=127.0.0.1\nuser=u\npassword=p\n")
+    assert db_sync.main(["--config", cfg]) == 0
     out = capsys.readouterr().out
     assert "Всего перенесено строк: 4" in out
     # курсоры продвинулись: повторный запуск переносит только журнальное
     # событие о самой перезаписи (аудит переноса тоже попадает в MySQL)
-    assert db_sync.main(["--config", _write_cfg(tmp_path)]) == 0
+    assert db_sync.main(["--config", cfg]) == 0
     assert "Всего перенесено строк: 1" in capsys.readouterr().out
     # пустая таблица — перезаписывать нечего
-    assert db_sync.main(["--config", _write_cfg(tmp_path),
+    assert db_sync.main(["--config", cfg,
                           "--tables", "vch325_files"]) == 0
     assert "Новых строк нет" in capsys.readouterr().out
 
@@ -105,3 +107,12 @@ def test_cli_unknown_table_rejected(tmp_path, capsys):
                        "--tables", "vch325_events,no_such_table"])
     assert rc == 2
     assert "неизвестные таблицы" in capsys.readouterr().out
+
+
+def test_cli_mysql_not_configured_friendly(tmp_path, capsys):
+    """Параметры-заглушки: понятное «не настроена», без попытки подключения."""
+    _fill_reserve(tmp_path, n_events=1)
+    assert db_sync.main(["--config", _write_cfg(tmp_path)]) == 1
+    out = capsys.readouterr().out
+    assert "не настроена" in out
+    assert "settings.cfg" in out

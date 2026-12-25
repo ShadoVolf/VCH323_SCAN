@@ -52,7 +52,7 @@ def _probe(settings: Dict[str, str], timeout_s: float) -> Tuple[bool, str]:
             password=settings.get("password", ""),
             database=settings.get("database", "vch325"),
             charset=settings.get("charset", "cp1251"),
-            connection_timeout=timeout_s,
+            connection_timeout=int(timeout_s),
         )
         conn.close()
         return True, "подключение установлено (%s)" % settings.get("host")
@@ -137,7 +137,7 @@ class MySQL:
                     user=self._settings.get("user", ""),
                     password=self._settings.get("password", ""),
                     charset=self._settings.get("charset", "cp1251"),
-                    connection_timeout=timeout_s,
+                    connection_timeout=int(timeout_s),
                     autocommit=False,
                 )
                 return

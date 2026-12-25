@@ -100,6 +100,13 @@ def main(argv: Optional[List[str]] = None) -> int:
         local.close()
         return 0
 
+    if not config_loader.db_configured(settings):
+        print("ОШИБКА: MySQL не настроена — заполните host, user и password "
+              "в settings.cfg (раздел 6 плана). Данные сохранены в локальном "
+              "резерве и будут перенесены после настройки сервера.")
+        local.close()
+        return 1
+
     my = db.MySQL(settings)
     try:
         my.connect()
