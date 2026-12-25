@@ -6,7 +6,9 @@
 
 ## Статус
 
-Предпроектная фаза: утверждён план разработки. Стадии 0–12 в [плане](DEVELOPMENT_PLAN.md) содержат отметки выполнения `[ ]` / `[x]`.
+Разработка по [плану](DEVELOPMENT_PLAN.md): этапы 0–12, отметки выполнения `[ ]` / `[x]`.
+
+* **Этап 0 — каркас репозитория и среды разработки: выполнен** (ветка `develop`, `requirements.txt`, модули-заготовки, каркас pytest).
 
 ## Документация
 
@@ -42,6 +44,13 @@ config_loader.py — чтение/создание settings.cfg
 tests/           — pytest
 tools/           — create_tables.sql, make_exe.bat
 docs/            — документация
+```
+
+## Разработка и тесты
+
+```bash
+python -m pip install -r requirements.txt   # pywinauto ставится только на Windows
+python -m pytest tests/ -q                  # одна команда; MySQL и Windows не нужны
 ```
 
 Код появится на этапах 0–12 плана. Первая версия приложения — релиз 1.0.

@@ -1,0 +1,31 @@
+# История изменений (CHANGELOG)
+
+Заметные изменения VCH325-WEB по этапам плана разработки
+([DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md), глава 9 — отметки выполнения).
+Документация ведётся одновременно с кодом (раздел 10 плана).
+
+## 26.12.2026 — Этап 0: каркас репозитория и среды разработки
+
+### Добавлено
+- Ветка разработки `develop`; `.gitignore`: venv, `__pycache__`,
+  `*.spec-build`, `screens/`, `archive/`, `logs/`, сборочные каталоги
+  PyInstaller и локальный `settings.cfg` (пароль MySQL не попадает
+  в репозиторий — NFR-06).
+- `requirements.txt` — технологический стек из таблицы 8 плана:
+  FastAPI, uvicorn, Jinja2, pywinauto (только Windows), Pillow,
+  watchdog, matplotlib, mysql-connector-python, PyInstaller, pytest
+  и httpx (для fastapi.testclient).
+- Пустые модули по дереву раздела 5.2: `webapp.py`, `scheduler.py`,
+  `vch_control.py`, `screen_grab.py`, `file_watcher.py`, `parsers.py`,
+  `plots.py`, `db.py`, `auth.py`, `config_loader.py` и заготовка
+  `vch325_web.spec`; каталоги `static/`, `templates/`, `tools/`.
+- Каркас pytest: `tests/conftest.py` и пример-тест структуры проекта
+  (`tests/test_smoke.py`) — проходит в пустом окружении, без MySQL,
+  Windows и настроек.
+- Запуск тестов одной командой зафиксирован в README:
+  `python -m pytest tests/ -q`.
+
+### Критерий приёмки этапа
+- pytest проходит на пустом каркасе (4 теста); структура каталогов
+  соответствует разделу 5.2 плана; коммиты в ветке `develop`
+  репозитория VCH323_SCAN.
