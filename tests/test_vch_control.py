@@ -137,3 +137,52 @@ def test_custom_title_from_settings():
         FakeBackend([FakeWindow("Custom App 1.2")]),
         vch_window_title="Custom App")
     control.find_window()                      # не бросает
+
+
+# --- Задача 2: клики по подписи с паузой -------------------------------------
+
+def test_click_start_and_stop_by_label():
+    window = FakeWindow(VCH_TITLE, buttons={
+        "Старт": FakeButton("Старт"),
+        "Остановить": FakeButton("Остановить"),
+        "Настройки": FakeButton("Настройки"),
+    })
+    control = make_control(FakeBackend([window]), vch_click_pause_ms=0)
+    control.click_start()
+    control.click_stop()
+    assert ("click", "Старт") in window.log
+    assert ("click", "Остановить") in window.log
+    assert ("click", "Настройки") not in window.log   # чужие кнопки не трогаем
+
+
+def test_click_pause_applied():
+    """vch_click_pause_ms выдерживается после клика (по умолчанию 300 мс)."""
+    window = FakeWindow(VCH_TITLE, buttons={"Старт": FakeButton("Старт")})
+    control = make_control(FakeBackend([window]), vch_click_pause_ms=120)
+    started = time.perf_counter()
+    control.click_start()
+    assert time.perf_counter() - started >= 0.11
+
+
+def test_missing_button_message_names_key():
+    window = FakeWindow(VCH_TITLE, buttons={"Старт": FakeButton("Старт")})
+    control = make_control(FakeBackend([window]), vch_click_pause_ms=0)
+    with pytest.raises(vch_control.VchButtonNotFoundError) as excinfo:
+        control.click_stop()
+    text = str(excinfo.value)
+    assert "Остановить" in text
+    assert "vch_btn_stop" in text
+
+
+def test_clicks_serialized_single_window_actor():
+    """Раздел 4.4: параллельные клики не пересекаются (одновременность ≤ 1)."""
+    start = FakeButton("Старт", delay=0.05)
+    window = FakeWindow(VCH_TITLE, buttons={"Старт": start})
+    control = make_control(FakeBackend([window]), vch_click_pause_ms=0)
+    threads = [threading.Thread(target=control.click_start) for _ in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert start.clicks == 6
+    assert start.max_active == 1               # клики строго по одному

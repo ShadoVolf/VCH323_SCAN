@@ -205,3 +205,27 @@ class VchControl:
                 f"'{self._title}'. Запустите ПО VCH325 или поправьте ключ "
                 f"vch_window_title в settings.cfg. Видимые окна: {hint}")
         return window
+
+    # -- Клик по кнопкам (задача 2) -----------------------------------------
+
+    def _click_button(self, label: str, key_hint: str) -> None:
+        """Клик по подписи (не по координатам) с паузой vch_click_pause_ms."""
+        with self._lock:
+            window = self.find_window()
+            button = window.button(label)
+            if button is None:
+                raise VchButtonNotFoundError(
+                    f"Кнопка '{label}' не найдена в окне ПО VCH325. "
+                    f"Проверьте ключ {key_hint} в settings.cfg "
+                    f"(текущее значение: '{label}').")
+            button.click()
+            if self._pause_s > 0:
+                time.sleep(self._pause_s)      # vch_click_pause_ms из настроек
+
+    def click_start(self) -> None:
+        """Нажимает «Старт» (vch_btn_start) — запуск измерения."""
+        self._click_button(self._btn_start, "vch_btn_start")
+
+    def click_stop(self) -> None:
+        """Нажимает «Остановить» (vch_btn_stop) — остановка измерения."""
+        self._click_button(self._btn_stop, "vch_btn_stop")
