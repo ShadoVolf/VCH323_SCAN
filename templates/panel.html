@@ -16,10 +16,27 @@
     <h2>Состояние</h2>
     <table class="state">
       <tr><th>Веб-сервер</th><td class="ok">работает</td></tr>
-      <tr><th>MySQL</th><td class="{{ 'ok' if db_ok else 'err' }}">{{ db_message | default('проверка подключения — этап 1, задача 4') }}</td></tr>
-      <tr><th>Фоновые потоки</th><td>{% if no_background %}выключены (--no-background){% else %}каркас — подключаются на этапах 3–6{% endif %}</td></tr>
+      <tr><th>MySQL</th><td id="mysql-cell" class="{{ 'ok' if db_ok else 'err' }}">{{ db_message | default('проверка подключения — этап 1, задача 4') }}</td></tr>
+      <tr><th>Фоновые потоки</th><td>{% if no_background %}выключены (--no-background){% else %}каркас — подключаются на этапах 4–6{% endif %}</td></tr>
     </table>
   </section>
+
+  <section class="card" id="card-sqlite">
+    <h2>Локальный резерв SQLite → MySQL</h2>
+    <table class="state">
+      <tr><th>Резерв</th><td id="sqlite-cell" class="state-pending">опрос…</td></tr>
+      <tr><th>Строк в резерве</th><td id="sqlite-rows">—</td></tr>
+      <tr><th>Не перенесено в MySQL</th><td id="sqlite-unsynced">—</td></tr>
+    </table>
+    <p class="note">Резерв дублирует все результаты и события независимо от
+    доступности MySQL (план v1.1). Перезапись — по команде оператора.</p>
+    <div class="buttons">
+      <button id="btn-sync" onclick="sync(false)">Перезаписать в MySQL (новое)</button>
+      <button id="btn-sync-full" class="warn" onclick="sync(true)">Полная перезапись (--full)</button>
+    </div>
+    <div id="sync-state" class="sync-state">Перезапись ещё не запускалась в этом сеансе.</div>
+  </section>
+
   <section class="card">
     <h2>Панель управления</h2>
     <p class="note">Кнопки «Старт»/«Стоп», выбор режима и текущие значения появятся
@@ -29,7 +46,79 @@
 </main>
 <footer>
   <a href="https://github.com/ShadoVolf/VCH323_SCAN/blob/develop/DEVELOPMENT_PLAN.md">План разработки</a>
-  · этапы 0–1: каркас
+  · <a href="https://github.com/ShadoVolf/VCH323_SCAN/blob/develop/docs/sqlite_local_backup.md">Локальный резерв SQLite</a>
 </footer>
+<script>
+function fmtInt(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, " "); }
+
+async function refreshDbStatus() {
+  try {
+    const data = await (await fetch("/api/db/status")).json();
+    const cell = document.getElementById("mysql-cell");
+    cell.textContent = data.mysql.message;
+    cell.className = data.mysql.ok ? "ok" : "err";
+
+    const sCell = document.getElementById("sqlite-cell");
+    const rowsCell = document.getElementById("sqlite-rows");
+    const unCell = document.getElementById("sqlite-unsynced");
+    if (data.sqlite.ok) {
+      sCell.textContent = "работает — " + data.sqlite.path;
+      sCell.className = "ok";
+      rowsCell.textContent = fmtInt(Object.values(data.sqlite.rows)
+        .reduce((a, b) => a + b, 0));
+      unCell.textContent = fmtInt(data.sqlite.unsynced);
+    } else {
+      sCell.textContent = data.sqlite.enabled
+        ? "ошибка: " + data.sqlite.message : "выключен (sqlite_enabled=0)";
+      sCell.className = data.sqlite.enabled ? "err" : "warn";
+      rowsCell.textContent = "—"; unCell.textContent = "—";
+    }
+    renderSync(data.sync);
+  } catch (e) { /* сервер перезапускается — обновимся на следующем такте */ }
+}
+
+function renderSync(sync) {
+  const el = document.getElementById("sync-state");
+  if (sync.running) {
+    el.textContent = "Перенос выполняется…";
+    el.className = "sync-state running";
+    return;
+  }
+  const r = sync.last_report;
+  if (!r) return;
+  if (r.error) {
+    el.textContent = "Ошибка: " + r.error;
+    el.className = "sync-state err";
+  } else {
+    el.textContent = "Готово (" + r.mode + "): перенесено строк — " +
+      fmtInt(r.total_pushed) + ", завершено в " + r.finished_at + ".";
+    el.className = "sync-state ok";
+  }
+}
+
+async function sync(full) {
+  const btns = document.querySelectorAll("#card-sqlite button");
+  btns.forEach(b => b.disabled = true);
+  try {
+    const resp = await fetch("/api/db/sync", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({"full": full})
+    });
+    if (resp.status === 409) {
+      alert("Перезапись уже выполняется — дождитесь завершения.");
+    } else if (!resp.ok) {
+      alert("Не удалось запустить перезапись (HTTP " + resp.status + ").");
+    }
+  } catch (e) {
+    alert("Сервер недоступен.");
+  }
+  btns.forEach(b => b.disabled = false);
+  setTimeout(refreshDbStatus, 500);
+}
+
+refreshDbStatus();
+setInterval(refreshDbStatus, 5000);
+</script>
 </body>
 </html>

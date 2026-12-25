@@ -30,6 +30,8 @@ def client(monkeypatch, tmp_path):
     monkeypatch.setattr(webapp, "settings_path", tmp_path / "settings.cfg")
     monkeypatch.setattr(webapp, "_local_db", None)
     monkeypatch.setattr(webapp, "_local_db_error", False)
+    monkeypatch.setattr(webapp, "_sync_running", False)
+    monkeypatch.setattr(webapp, "_last_sync_report", None)
     monkeypatch.setattr(db, "_cache", {"ts": 0.0, "ok": False, "message": ""})
     from fastapi.testclient import TestClient
     yield TestClient(webapp.app)

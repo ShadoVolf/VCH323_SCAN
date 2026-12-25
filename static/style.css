@@ -30,3 +30,18 @@ td.err { color: var(--err); }
 .note { color: #777; font-size: .85rem; }
 footer { padding: 16px 24px; color: #888; font-size: .8rem; }
 a { color: var(--brand); }
+
+/* Локальный резерв SQLite и перезапись в MySQL (план v1.1, задача 7.8) */
+td.state-pending, .sync-state { color: #777; font-size: .85rem; }
+td.warn, .sync-state.running { color: #b26a00; }
+.sync-state.ok { color: var(--ok); }
+.sync-state.err { color: var(--err); }
+.buttons { display: flex; gap: 10px; margin: 12px 0 8px; flex-wrap: wrap; }
+button {
+  font: inherit; padding: 8px 14px; border: 1px solid var(--brand);
+  border-radius: 6px; background: var(--brand); color: #fff; cursor: pointer;
+}
+button:hover:not(:disabled) { background: #283593; }
+button:disabled { opacity: .5; cursor: default; }
+button.warn { background: #fff; color: #b26a00; border-color: #b26a00; }
+button.warn:hover:not(:disabled) { background: #fff3e0; }

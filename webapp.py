@@ -25,7 +25,7 @@ import db
 import local_db
 
 APP_NAME = "VCH325-WEB"
-APP_VERSION = "0.1.0"
+APP_VERSION = "0.2.0"
 
 BASE_DIR = Path(__file__).resolve().parent
 
@@ -128,7 +128,7 @@ def get_local_db() -> Optional[local_db.LocalDB]:
 
 # --- Веб-приложение (этап 1, задача 3) --------------------------------------
 
-from fastapi import FastAPI, Request  # noqa: E402
+from fastapi import FastAPI, HTTPException, Request  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 from fastapi.templating import Jinja2Templates  # noqa: E402
 
@@ -153,6 +153,8 @@ def panel(request: Request):
 
     Задача 4: состояние MySQL выводится всегда — и когда БД настроена,
     и когда нет; ошибки не прерывают работу приложения (NFR-03).
+    Задача 7.8 (план v1.1): состояние локального резерва SQLite и кнопки
+    перезаписи в MySQL (полная — через POST /api/db/sync).
     """
     s = ensure_settings()
     db_ok, db_message = db.check_connection(s)
@@ -163,6 +165,133 @@ def panel(request: Request):
         "db_message": db_message,
         "no_background": no_background_mode,
     })
+
+
+# --- Локальный резерв и перезапись в MySQL (план v1.1, задачи 7.7–7.8) ----
+
+# Состояние перезаписи: один поток переноса на процесс; отчёт последнего
+# запуска хранится для панели и GET /api/db/sync/status.
+_sync_running: bool = False
+_sync_lock = threading.Lock()
+_last_sync_report: Optional[Dict] = None
+
+
+def _sync_report_stub(full: bool, error: str) -> Dict:
+    from datetime import datetime
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    return {"mode": "full" if full else "incremental",
+            "started_at": now, "finished_at": now, "tables": {},
+            "total_pushed": 0, "error": error}
+
+
+def run_db_sync(full: bool) -> Dict:
+    """Выполняет перезапись SQLite → MySQL; возвращает отчёт (задача 7.7).
+
+    Любая ошибка попадает в отчёт и в журнал событий резерва — процесс
+    приложения не прерывается (NFR-03). Используется из фонового потока
+    REST API и напрямую из тестов.
+    """
+    global _last_sync_report
+    s = ensure_settings()
+    local = get_local_db()
+    if local is None:
+        report = _sync_report_stub(
+            full, "локальный резерв SQLite выключен или недоступен")
+    else:
+        try:
+            my = db.MySQL(s)
+            try:
+                my.connect()
+                my.ensure_schema()
+                report = db.sync_from_sqlite(
+                    local, my,
+                    batch=config_loader.get_int(s, "sqlite_sync_batch", 500),
+                    full=full)
+            finally:
+                my.close()
+        except db.MySQLUnavailableError as exc:
+            report = _sync_report_stub(full, str(exc))
+        try:
+            if report.get("error"):
+                local.add_event("ERROR", "db_sync",
+                                f"Перезапись не выполнена: {report['error']}")
+            else:
+                local.add_event(
+                    "INFO", "db_sync",
+                    f"Перезапись SQLite → MySQL ({report['mode']}): "
+                    f"{report['total_pushed']} строк")
+        except local_db.LocalDBError:
+            pass
+    _last_sync_report = report
+    return report
+
+
+@app.get("/api/db/status")
+def api_db_status():
+    """Состояние обеих баз для панели: MySQL и локальный резерв SQLite."""
+    s = ensure_settings()
+    db_ok, db_message = db.check_connection(s)
+    local = get_local_db()
+    if local is not None:
+        try:
+            stats = local.stats()
+            unsynced = sum(local.unsynced_count(t)
+                           for t in local_db.SYNC_TABLES)
+            sqlite_state: Dict = {"enabled": True, "ok": True,
+                                  "path": local.path, "rows": stats,
+                                  "unsynced": unsynced}
+        except local_db.LocalDBError as exc:
+            sqlite_state = {"enabled": True, "ok": False, "message": str(exc)}
+    else:
+        sqlite_state = {"enabled": False,
+                        "message": "резерв выключен или недоступен (журнал — в файле приложения)"}
+    with _sync_lock:
+        running = _sync_running
+    return {"mysql": {"ok": db_ok, "message": db_message},
+            "sqlite": sqlite_state,
+            "sync": {"running": running, "last_report": _last_sync_report}}
+
+
+@app.post("/api/db/sync")
+async def api_db_sync(request: Request):
+    """Команда перезаписи резерва в MySQL: {"full": true|false} (задача 7.7).
+
+    Перенос идёт в фоновом потоке: кнопка не подвешивает панель.
+    Повторный вызов во время переноса возвращает 409.
+    """
+    global _sync_running
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001 — пустое тело = инкрементальный запуск
+        body = {}
+    full = bool(body.get("full")) if isinstance(body, dict) else False
+    with _sync_lock:
+        if _sync_running:
+            raise HTTPException(status_code=409,
+                                detail="Перезапись уже выполняется — "
+                                       "дождитесь завершения")
+        _sync_running = True
+
+    def worker() -> None:
+        global _sync_running
+        try:
+            run_db_sync(full)
+        finally:
+            with _sync_lock:
+                _sync_running = False
+
+    threading.Thread(target=worker, daemon=True,
+                     name="db-sync").start()
+    return {"started": True,
+            "mode": "full" if full else "incremental"}
+
+
+@app.get("/api/db/sync/status")
+def api_db_sync_status():
+    """Состояние переноса: выполняется ли сейчас и отчёт последнего запуска."""
+    with _sync_lock:
+        running = _sync_running
+    return {"running": running, "last_report": _last_sync_report}
 
 
 # --- Запуск -----------------------------------------------------------------

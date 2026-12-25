@@ -43,4 +43,6 @@
 - Ключи sqlite_enabled, sqlite_path, sqlite_sync_batch в settings.cfg
   (раздел 6, план v1.1); config_loader.resolve_path() для путей настроек.
 - Задача 7.6: local_db.py — схема MySQL-таблиц в SQLite (8 таблиц + vch325_sync_state), режим WAL, потокобезопасность (соединение на поток, реестр для close), батч-запись, курсоры синхронизации; webapp пишет события в резерв при запуске; тесты.
-- Задача 7.7 (ядро): класс MySQL — подключение по settings.cfg с повторами, автосоздание схемы из tools/create_tables.sql, батч-запись INSERT IGNORE / REPLACE INTO; sync_from_sqlite() — перенос резерва в MySQL батчами с продвижением курсора после каждого пакета; схема v3ch… vch325 со столбцом sqlite_rowid в 8 таблицах данных + таблицы пользователей (стиль TCH2200).
+- Задача 7.7 (ядро): класс MySQL — подключение по settings.cfg с повторами, автосоздание схемы из tools/create_tables.sql, батч-запись INSERT IGNORE / REPLACE INTO; sync_from_sqlite() — перенос резерва в MySQL батчами с продвижением курсора после каждого пакета; схема базы vch325: столбец sqlite_rowid в 8 таблицах данных + таблицы пользователей (стиль TCH2200).
+- Задача 7.7: db_sync.py — команда перезаписи (инкрементальная INSERT IGNORE, --full через REPLACE INTO, --dry-run, --tables); POST /api/db/sync (фоновый поток, 409 при повторе) и GET /api/db/sync/status; отчёты фиксируются событием в резерве.
+- Задача 7.8: панель — состояние обеих БД, счётчики строк резерва, кнопки перезаписи с живым обновлением; docs/sqlite_local_backup.md; README. Версия 0.2.0.

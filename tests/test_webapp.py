@@ -86,3 +86,73 @@ def test_local_reserve_disabled_by_key(monkeypatch, tmp_path):
     monkeypatch.setattr(webapp, "_local_db_error", False)
     assert webapp.get_local_db() is None
     assert not (tmp_path / "off.db").exists()
+
+
+def test_api_db_status(client):
+    """Задача 7.8: /api/db/status показывает состояние обеих баз."""
+    data = client.get("/api/db/status").json()
+    assert data["mysql"]["ok"] is False          # заглушки настроек
+    assert "не настроена" in data["mysql"]["message"]
+    assert data["sqlite"]["enabled"] is True
+    assert data["sqlite"]["ok"] is True
+    assert data["sync"]["running"] is False
+
+
+def test_api_db_sync_flow(client, monkeypatch):
+    """Задача 7.7: POST /api/db/sync запускает перенос; отчёт в статусе."""
+    import time
+    import db
+    import webapp
+
+    class FakeMy:
+        def __init__(self, settings):
+            self.inserted = []
+        def connect(self, **kw):
+            pass
+        def ensure_schema(self):
+            pass
+        def close(self):
+            pass
+        def insert_many(self, table, columns, rows):
+            self.inserted.append((table, list(columns), list(rows)))
+            return len(rows)
+        def replace_many(self, table, columns, rows):
+            return len(rows)
+
+    holder = {}
+
+    def make_mysql(settings):
+        holder["my"] = FakeMy(settings)
+        return holder["my"]
+
+    monkeypatch.setattr(db, "MySQL", make_mysql)
+    resp = client.post("/api/db/sync", json={"full": False})
+    assert resp.status_code == 200
+    assert resp.json()["started"] is True
+    assert resp.json()["mode"] == "incremental"
+
+    for _ in range(200):  # ждём фоновый поток (обычно мгновенно)
+        status = client.get("/api/db/sync/status").json()
+        if not status["running"]:
+            break
+        time.sleep(0.02)
+    report = client.get("/api/db/sync/status").json()["last_report"]
+    assert report is not None
+    assert report["error"] is None
+    assert report["total_pushed"] >= 1          # событие запуска из резерва
+    assert holder["my"].inserted                # перенос реально выполнялся
+
+    # событие о перезаписи зафиксировано в резерве
+    local = webapp.get_local_db()
+    assert any("Перезапись SQLite → MySQL" in str(e["message"])
+               for e in local.recent_events())
+
+
+def test_api_db_sync_conflict(client, monkeypatch):
+    """Повторная команда во время переноса возвращает 409."""
+    import threading
+    import webapp
+    monkeypatch.setattr(webapp, "_sync_running", True)
+    resp = client.post("/api/db/sync", json={"full": False})
+    assert resp.status_code == 409
+    assert "уже выполняется" in resp.json()["detail"]
