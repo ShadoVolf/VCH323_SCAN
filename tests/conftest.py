@@ -37,3 +37,49 @@ def client(monkeypatch, tmp_path):
     yield TestClient(webapp.app)
     if webapp._local_db is not None:
         webapp._local_db.close()
+
+
+# --- Эталонные файлы данных ПО VCH325 (этап 2, задачи 1–6) ------------------
+# Генерируются детерминированно по структурам Приложения А с контрольными
+# значениями таблицы 29; реальные файлы из материалов проекта не хранятся
+# в репозитории из-за объёма, но тесты воспроизводят их точно.
+
+@pytest.fixture(scope="session")
+def fixture_dir(tmp_path_factory):
+    return tmp_path_factory.mktemp("vch325_files")
+
+
+@pytest.fixture(scope="session")
+def ch0_file(fixture_dir):
+    import fixture_files
+    return fixture_files.make_channel_txt(
+        fixture_dir / "251226ch0.txt",
+        first=fixture_files.CH0["first"], sixth=fixture_files.CH0["sixth"],
+        last=fixture_files.CH0["last"], seed=20261)
+
+
+@pytest.fixture(scope="session")
+def ch1_file(fixture_dir):
+    import fixture_files
+    return fixture_files.make_channel_txt(
+        fixture_dir / "251226ch1.txt",
+        first=fixture_files.CH1["first"], sixth=fixture_files.CH1["sixth"],
+        last=fixture_files.CH1["last"], seed=20262)
+
+
+@pytest.fixture(scope="session")
+def spectrum_file(fixture_dir):
+    import fixture_files
+    return fixture_files.make_spectrum_csv(fixture_dir / "25_12_26.csv")
+
+
+@pytest.fixture(scope="session")
+def dat_file(fixture_dir):
+    import fixture_files
+    return fixture_files.make_dat(fixture_dir / "261225_01.dat")
+
+
+@pytest.fixture(scope="session")
+def inf_file(fixture_dir):
+    import fixture_files
+    return fixture_files.make_inf(fixture_dir / "261225_01.inf")
