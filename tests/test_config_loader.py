@@ -15,7 +15,7 @@ def test_first_run_creates_file_with_all_keys(tmp_path):
     for key in config_loader.DEFAULTS:
         assert f"{key}=" in text, f"в файле нет ключа {key}"
         assert key in cfg
-    assert len(config_loader.DEFAULTS) == 36  # раздел 6 (v1.1 + этапы 4–5): + sqlite_*, screenshot_ocr, file_stable_s
+    assert len(config_loader.DEFAULTS) == 38  # раздел 6 (v1.1 + этапы 4–6): + sqlite_*, screenshot_ocr, file_stable_s, scheduler_autostart, scheduler_tick_s
     assert cfg["database"] == "vch325"
     assert cfg["vch_window_title"] == "Программа компаратора-анализатора фазового"
     assert cfg["data_dir"] == r"C:\VCH325\Data"

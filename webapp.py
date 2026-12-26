@@ -25,11 +25,12 @@ import config_loader
 import db
 import file_watcher
 import local_db
+import scheduler
 import screen_grab
 import vch_control
 
 APP_NAME = "VCH325-WEB"
-APP_VERSION = "0.6.0"
+APP_VERSION = "0.7.0"
 
 BASE_DIR = Path(__file__).resolve().parent
 
@@ -214,7 +215,7 @@ def get_screen_grab() -> Optional[screen_grab.ScreenGrab]:
                 ensure_settings(),
                 capture_fn=_vch_capture,
                 local=get_local_db(),
-                session_provider=lambda: None)   # этап 6: активная сессия
+                session_provider=_scheduler_session_id)  # этап 6: сессия
         except Exception as exc:                 # noqa: BLE001
             _screen_grab_error = str(exc)
             logger.warning("Захват скринов недоступен: %s", _screen_grab_error)
@@ -245,7 +246,7 @@ def get_file_watcher() -> Optional[file_watcher.FileWatcher]:
         try:
             _file_watcher = file_watcher.FileWatcher(
                 ensure_settings(), local=get_local_db(),
-                session_provider=lambda: None)   # этап 6: активная сессия
+                session_provider=lambda: _scheduler_session_id())
         except Exception as exc:                 # noqa: BLE001
             _file_watcher_error = str(exc)
             logger.warning("Мониторинг папки данных недоступен: %s", exc)
@@ -253,22 +254,98 @@ def get_file_watcher() -> Optional[file_watcher.FileWatcher]:
         return _file_watcher
 
 
+# --- Планировщик режимов измерения (этап 6) ---------------------------------
+
+_scheduler: Optional[scheduler.Scheduler] = None
+_scheduler_error: str = ""
+_scheduler_lock = threading.Lock()
+
+
+def _scheduler_session_id() -> Optional[int]:
+    """id активной сессии планировщика для привязки скринов и файлов."""
+    if _scheduler is None:
+        return None
+    try:
+        st = _scheduler.command_status()
+        return st.get("session_id") if st.get("active") else None
+    except Exception:                            # noqa: BLE001
+        return None
+
+
+def get_scheduler() -> Optional[scheduler.Scheduler]:
+    """Планировщик режимов — один на процесс (таблица 20).
+
+    Клики — через контроллер этапа 3: команды REST API и захваты
+    скринов сериализуются блокировкой VchControl (раздел 4.4). При
+    старте закрываются незакрытые сессии прошлого запуска (задача 5).
+    """
+    global _scheduler, _scheduler_error
+    if _scheduler is not None:
+        return _scheduler
+    if _scheduler_error:
+        return None
+    with _scheduler_lock:
+        if _scheduler is not None:
+            return _scheduler
+        if _scheduler_error:
+            return None
+        try:
+            _scheduler = scheduler.Scheduler(ensure_settings(),
+                                             local=get_local_db())
+            _scheduler.recover_unfinished()
+        except Exception as exc:                   # noqa: BLE001
+            _scheduler_error = str(exc)
+            logger.warning("Планировщик недоступен: %s", exc)
+            return None
+        return _scheduler
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Запуск и остановка фоновых потоков (этапы 4–5)."""
-    grab = watcher = None
+    """Запуск и остановка фоновых потоков (этапы 4–6).
+
+    Задача 5 (таблица 20): при scheduler_autostart=1 режим
+    default_mode/default_measure_s/default_pause_s запускается сам;
+    восстановление незакрытых сессий выполняется до автозапуска.
+    """
+    grab = watcher = sch = None
     if not no_background_mode:
+        sch = get_scheduler()           # восстановление сессий — задача 5
         grab = get_screen_grab()
         if grab is not None:
             grab.start()
         watcher = get_file_watcher()
         if watcher is not None:
             watcher.start()
+        if sch is not None:
+            _scheduler_autostart(sch)
     yield
     if watcher is not None:
         watcher.stop()
     if grab is not None:
         grab.stop()
+    if sch is not None:
+        sch.stop()                      # активная сессия закрывается с пометкой
+
+
+def _scheduler_autostart(sch: scheduler.Scheduler) -> None:
+    """Автозапуск режима из settings.cfg — задача 5 (таблица 20).
+
+    Ошибки автозапуска (например, неверный default_mode) журналируются
+    и не мешают старту приложения (NFR-03).
+    """
+    s = ensure_settings()
+    if not config_loader.get_bool(s, "scheduler_autostart", False):
+        return
+    mode = s.get("default_mode", "single")
+    measure_s = config_loader.get_int(s, "default_measure_s", 3600)
+    pause_s = config_loader.get_int(s, "default_pause_s", 0)
+    try:
+        sch.command_start(mode, measure_s, pause_s)
+        logger.info("Автозапуск: режим %s, T=%d с, P=%d с",
+                    mode, measure_s, pause_s)
+    except scheduler.SchedulerError as exc:
+        logger.error("Автозапуск не выполнен: %s", exc)
 
 
 app = FastAPI(
@@ -452,6 +529,58 @@ def api_vch_status():
     data = {"available": True}
     data.update(state.as_dict())
     return data
+
+
+# --- Планировщик режимов (этап 6, таблица 20) -------------------------------
+
+@app.get("/api/scheduler/status")
+def api_scheduler_status():
+    """Состояние планировщика для панели: режим, фаза, остаток (задача 4)."""
+    if _scheduler is None:
+        return {"available": False,
+                "error": _scheduler_error or "планировщик не создан"}
+    data = {"available": True}
+    data.update(_scheduler.command_status())
+    return data
+
+
+@app.post("/api/scheduler/start")
+async def api_scheduler_start(request: Request):
+    """Команда «Старт»: режим single|cycle|continuous, T и P (задача 2).
+
+    Валидация — scheduler.validate_params (T 1–86 400 с, P 0–86 400 с);
+    конфликтные команды — 409, неверные параметры — 422 (таблица 20).
+    """
+    if _scheduler is None:
+        raise HTTPException(503, "планировщик недоступен — смотрите журнал")
+    try:
+        body = await request.json()
+    except Exception:                              # noqa: BLE001
+        raise HTTPException(422, "тело запроса — JSON с mode/measure_s")
+    mode = body.get("mode", "")
+    measure_s = body.get("measure_s")
+    pause_s = body.get("pause_s", 0)
+    cycles = body.get("cycles")
+    try:
+        scheduler.validate_params(mode, measure_s, pause_s, cycles)
+    except (scheduler.SchedulerError, TypeError) as exc:
+        raise HTTPException(422, str(exc))
+    try:
+        return _scheduler.command_start(mode, int(measure_s),
+                                        int(pause_s), cycles)
+    except scheduler.SchedulerError as exc:
+        raise HTTPException(409, str(exc))
+
+
+@app.post("/api/scheduler/stop")
+def api_scheduler_stop():
+    """Команда «Стоп»: работает в любом режиме и фазе (раздел 4.4)."""
+    if _scheduler is None:
+        raise HTTPException(503, "планировщик недоступен — смотрите журнал")
+    try:
+        return _scheduler.command_stop()
+    except scheduler.SchedulerError as exc:
+        raise HTTPException(409, str(exc))
 
 
 # --- Захват скринов (этап 4, таблица 18) ------------------------------------

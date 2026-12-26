@@ -297,6 +297,51 @@ class LocalDB:
                 raise LocalDBError(f"скрин не записан: {exc}") from exc
             return int(cur.lastrowid)
 
+    def finish_session(self, session_id: int, note: Optional[str] = None,
+                       stopped_at: Optional[str] = None) -> None:
+        """Закрытие сессии: stopped_at и заметка (планировщик — этап 6).
+
+        Повторное закрытие уже закрытой сессии — LocalDBError (сессии
+        одноразовые): незакрытая после перезапуска закрывается
+        close_unfinished_sessions с пометкой (раздел 4.5, задача 5).
+        """
+        with self._write_lock, self._conn() as conn:
+            try:
+                cur = conn.execute(
+                    "UPDATE vch325_sessions SET stopped_at = ?, note = "
+                    "COALESCE(?, note) WHERE id = ? AND stopped_at IS NULL",
+                    (stopped_at or _now_ts(), note, session_id))
+            except sqlite3.Error as exc:
+                raise LocalDBError(f"сессия не закрыта: {exc}") from exc
+            if cur.rowcount == 0:
+                raise LocalDBError(
+                    f"сессия {session_id} не закрыта: не найдена или "
+                    "уже закрыта")
+
+    def close_unfinished_sessions(
+            self, note: Optional[str] = None) -> List[int]:
+        """Закрывает все сессии с пустым stopped_at; возвращает их id.
+
+        Вызывается при старте планировщика после перезапуска приложения
+        (задача 5): каждая незакрытая сессия получает пометку в note —
+        история БД показывает, что закрыта автоматически.
+        """
+        with self._write_lock, self._conn() as conn:
+            try:
+                rows = conn.execute(
+                    "SELECT id FROM vch325_sessions "
+                    "WHERE stopped_at IS NULL").fetchall()
+                ids = [int(r[0]) for r in rows]
+                for sid in ids:
+                    conn.execute(
+                        "UPDATE vch325_sessions SET stopped_at = ?, note = "
+                        "COALESCE(?, note) WHERE id = ?",
+                        (_now_ts(), note, sid))
+            except sqlite3.Error as exc:
+                raise LocalDBError(
+                    f"незакрытые сессии не обработаны: {exc}") from exc
+        return ids
+
     # --- Чтение и синхронизация ----------------------------------------------
 
     def fetch_from(self, table: str, after_rowid: int,

@@ -58,6 +58,11 @@ _DEFAULTS: List[Tuple[str, str, Optional[str]]] = [
     ("default_measure_s", "3600", None),
     ("default_pause_s", "0", None),
     ("snapshot_interval_s", "600", "фиксация результатов в непрерывном режиме"),
+    ("scheduler_autostart", "0",
+     "автозапуск режима при старте приложения (задача 5, этап 6); "
+     "0 — выключен, 1 — запуск default_mode/default_measure_s/default_pause_s"),
+    ("scheduler_tick_s", "0.2",
+     "шаг опроса фаз (замер/пауза); меньше — быстрее реакция на «Стоп»"),
     ("screenshot_interval_s", "60", None),
     ("screenshot_ocr", "0", "OCR таблицы значений со скринов (по умолчанию выключено; значения — из CSV)"),
     # Запись в базу данных

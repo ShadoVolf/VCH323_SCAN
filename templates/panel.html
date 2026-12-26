@@ -17,7 +17,7 @@
     <table class="state">
       <tr><th>Веб-сервер</th><td class="ok">работает</td></tr>
       <tr><th>MySQL</th><td id="mysql-cell" class="{{ 'ok' if db_ok else 'err' }}">{{ db_message | default('проверка подключения — этап 1, задача 4') }}</td></tr>
-      <tr><th>Фоновые потоки</th><td>{% if no_background %}выключены (--no-background){% else %}захват скринов (этап 4); мониторинг папки и планировщик — этапы 5–6{% endif %}</td></tr>
+      <tr><th>Фоновые потоки</th><td>{% if no_background %}выключены (--no-background){% else %}захват скринов (этап 4), мониторинг папки (этап 5), планировщик режимов (этап 6){% endif %}</td></tr>
     </table>
   </section>
 
@@ -77,10 +77,25 @@
     <div id="sync-state" class="sync-state">Перезапись ещё не запускалась в этом сеансе.</div>
   </section>
 
+  <section class="card" id="card-sched">
+    <h2>Планировщик режимов измерения</h2>
+    <table class="state">
+      <tr><th>Замер</th><td id="sched-active" class="state-pending">опрос…</td></tr>
+      <tr><th>Режим / фаза</th><td id="sched-mode">—</td></tr>
+      <tr><th>T / P (с)</th><td id="sched-params">—</td></tr>
+      <tr><th>Остаток до конца замера</th><td id="sched-remain">—</td></tr>
+      <tr><th>Циклов выполнено</th><td id="sched-cycles">—</td></tr>
+      <tr><th>Сессия в БД</th><td id="sched-session">—</td></tr>
+    </table>
+    <p class="note">Три режима (single / cycle / continuous) — этап 6.
+    Команды — REST API; интерфейс кнопок — этап 8 (раздел 9.9).</p>
+  </section>
+
   <section class="card">
     <h2>Панель управления</h2>
-    <p class="note">Кнопки «Старт»/«Стоп», выбор режима и текущие значения появятся
-    на этапе 8 плана разработки (раздел 9.9). Сейчас это заглушка этапа 1.</p>
+    <p class="note">Кнопки «Старт»/«Стоп» и выбор режима в веб-интерфейсе —
+    этап 8 плана разработки (раздел 9.9). Управление доступно через
+    POST /api/scheduler/start и /stop уже сейчас.</p>
   </section>
   <p><a href="/healthz">/healthz</a> — проверка живости процесса (мониторинг, автозапуск).</p>
 </main>
@@ -261,6 +276,38 @@ async function refreshFiles() {
 }
 refreshFiles();
 setInterval(refreshFiles, 5000);
+</script>
+<script>
+async function refreshScheduler() {
+  try {
+    const data = await (await fetch("/api/scheduler/status")).json();
+    const active = document.getElementById("sched-active");
+    if (data.available === false) {
+      active.textContent = "недоступен: " + (data.error || "");
+      active.className = "err";
+      return;
+    }
+    active.textContent = data.active ? "идёт" : "не активен";
+    active.className = data.active ? "ok" : "warn";
+    const mode = {single: "разовый", cycle: "цикл",
+                  continuous: "непрерывный"}[data.mode] || "—";
+    const phase = {measure: "замер", pause: "пауза",
+                   stopping: "останавливается", idle: "покой"}[data.phase];
+    document.getElementById("sched-mode").textContent =
+      data.mode ? mode + " / " + phase : "—";
+    document.getElementById("sched-params").textContent =
+      data.measure_s ? (data.measure_s + " / " + (data.pause_s || 0)) : "—";
+    document.getElementById("sched-remain").textContent =
+      data.active ? (data.remain_s + " с") : "—";
+    document.getElementById("sched-cycles").textContent =
+      data.cycles ? (data.cycle_count + " из " + data.cycles) :
+      (data.cycle_count || "—");
+    document.getElementById("sched-session").textContent =
+      data.session_id || "—";
+  } catch (e) { /* обновимся на следующем такте */ }
+}
+refreshScheduler();
+setInterval(refreshScheduler, 2000);
 
 </script>
 </body>
