@@ -36,6 +36,8 @@ def client(monkeypatch, tmp_path):
     monkeypatch.setattr(webapp, "_vch_error", "")
     monkeypatch.setattr(webapp, "_screen_grab", None)
     monkeypatch.setattr(webapp, "_screen_grab_error", "")
+    monkeypatch.setattr(webapp, "_file_watcher", None)
+    monkeypatch.setattr(webapp, "_file_watcher_error", "")
     monkeypatch.setattr(db, "_cache", {"ts": 0.0, "ok": False, "message": ""})
     from fastapi.testclient import TestClient
     yield TestClient(webapp.app)

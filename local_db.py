@@ -378,6 +378,31 @@ class LocalDB:
                 "ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
         return [dict(row) for row in rows]
 
+    def recent_files(self, limit: int = 20) -> List[Dict[str, object]]:
+        """Последние обработанные файлы данных (панель — этап 5, задача 4).
+
+        Журнал vch325_files: имя, формат, размер, статусы-строки
+        processed_at; повторные запуски не создают дублей (ключ имя+размер).
+        """
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT name, kind, size, mtime, processed_at, session_id "
+                "FROM vch325_files ORDER BY id DESC LIMIT ?",
+                (limit,)).fetchall()
+        return [dict(row) for row in rows]
+
+    def is_file_processed(self, name: str, size: int) -> bool:
+        """Был ли уже обработан файл с таким именем и размером (задача 4).
+
+        Перезапуск приложения не обрабатывает файлы повторно: журнал
+        читается из базы, а не только из памяти процесса.
+        """
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) FROM vch325_files WHERE name = ? "
+                "AND size = ?", (name, size)).fetchone()
+        return int(row[0]) > 0
+
 
 def open_local_db(settings: Dict[str, str],
                   base_dir: Optional[str] = None) -> Optional[LocalDB]:

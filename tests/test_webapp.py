@@ -288,3 +288,40 @@ def test_panel_has_screenshot_card(client):
     assert "Скрины окна ПО VCH325" in resp.text
     assert "Снять скрин сейчас" in resp.text
     assert "/live" in resp.text
+
+
+# --- Мониторинг папки данных (этап 5, таблица 19) -----------------------------
+
+def test_api_files_state_without_watcher(client, monkeypatch):
+    """GET /api/files без мониторинга: поток остановлен, журнал пуст."""
+    import webapp
+    monkeypatch.setattr(webapp, "get_file_watcher", lambda: None)
+    data = client.get("/api/files").json()
+    assert data["state"]["running"] is False
+    assert data["files"] == []
+
+
+def test_api_files_with_fake_watcher(client, monkeypatch):
+    """GET /api/files: состояние потока и журнал из резерва."""
+    import webapp
+
+    class FakeWatcher:
+        running = True
+        data_dir = r"C:\VCH325\Data"
+        stable_s = 3
+        _tracked = {"a.csv": None}
+        processed = [{"name": "a.csv", "status": "ok"}]
+        errors = 0
+
+    monkeypatch.setattr(webapp, "get_file_watcher", lambda: FakeWatcher())
+    data = client.get("/api/files").json()
+    assert data["state"]["running"] is True
+    assert data["state"]["stable_s"] == 3
+    assert data["state"]["processed"] == 1
+
+
+def test_panel_has_data_monitoring_card(client):
+    """Карточка мониторинга данных на панели (этап 5)."""
+    resp = client.get("/")
+    assert "Мониторинг папки данных" in resp.text
+    assert "Дозревание" in resp.text

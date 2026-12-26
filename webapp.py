@@ -23,12 +23,13 @@ from typing import Dict, Optional
 
 import config_loader
 import db
+import file_watcher
 import local_db
 import screen_grab
 import vch_control
 
 APP_NAME = "VCH325-WEB"
-APP_VERSION = "0.5.0"
+APP_VERSION = "0.6.0"
 
 BASE_DIR = Path(__file__).resolve().parent
 
@@ -221,15 +222,51 @@ def get_screen_grab() -> Optional[screen_grab.ScreenGrab]:
         return _screen_grab
 
 
+# --- Мониторинг папки данных (этап 5) ---------------------------------------
+
+_file_watcher: Optional[file_watcher.FileWatcher] = None
+_file_watcher_error: str = ""
+_file_watcher_lock = threading.Lock()
+
+
+def get_file_watcher() -> Optional[file_watcher.FileWatcher]:
+    """Мониторинг data_dir — один на процесс; парсеры этапа 2, запись
+    в локальный резерв, журнал vch325_files и архив (таблица 19)."""
+    global _file_watcher, _file_watcher_error
+    if _file_watcher is not None:
+        return _file_watcher
+    if _file_watcher_error:
+        return None
+    with _file_watcher_lock:
+        if _file_watcher is not None:
+            return _file_watcher
+        if _file_watcher_error:
+            return None
+        try:
+            _file_watcher = file_watcher.FileWatcher(
+                ensure_settings(), local=get_local_db(),
+                session_provider=lambda: None)   # этап 6: активная сессия
+        except Exception as exc:                 # noqa: BLE001
+            _file_watcher_error = str(exc)
+            logger.warning("Мониторинг папки данных недоступен: %s", exc)
+            return None
+        return _file_watcher
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Запуск и остановка фоновых потоков (этап 4: захват скринов)."""
-    grab = None
+    """Запуск и остановка фоновых потоков (этапы 4–5)."""
+    grab = watcher = None
     if not no_background_mode:
         grab = get_screen_grab()
         if grab is not None:
             grab.start()
+        watcher = get_file_watcher()
+        if watcher is not None:
+            watcher.start()
     yield
+    if watcher is not None:
+        watcher.stop()
     if grab is not None:
         grab.stop()
 
@@ -479,6 +516,25 @@ def serve_screenshot(rel_path: str):
     if root not in target.parents or not target.is_file():
         raise HTTPException(status_code=404, detail="Скрин не найден")
     return FileResponse(str(target), media_type="image/png")
+
+
+# --- Мониторинг папки данных (этап 5, таблица 19) ----------------------------
+
+@app.get("/api/files")
+def api_files():
+    """Состояние мониторинга и журнал последних файлов (панель)."""
+    watcher = get_file_watcher()
+    local = get_local_db()
+    files = local.recent_files(20) if local is not None else []
+    state = {
+        "running": watcher.running if watcher else False,
+        "data_dir": str(watcher.data_dir) if watcher else "",
+        "stable_s": watcher.stable_s if watcher else 0,
+        "tracked": len(watcher._tracked) if watcher else 0,
+        "processed": len(watcher.processed) if watcher else 0,
+        "errors": watcher.errors if watcher else 0,
+    }
+    return {"state": state, "files": files}
 
 
 # --- Запуск -----------------------------------------------------------------

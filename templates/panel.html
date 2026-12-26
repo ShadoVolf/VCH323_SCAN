@@ -47,6 +47,20 @@
     учитываются в таблице vch325_screenshots (этап 4 плана).</div>
   </section>
 
+  <section class="card" id="card-data">
+    <h2>Мониторинг папки данных</h2>
+    <table class="state">
+      <tr><th>Поток мониторинга</th><td id="fw-running" class="state-pending">опрос…</td></tr>
+      <tr><th>Папка (data_dir)</th><td id="fw-dir">—</td></tr>
+      <tr><th>Дозревание (file_stable_s)</th><td id="fw-stable">—</td></tr>
+      <tr><th>Обработано / ошибок</th><td id="fw-count">—</td></tr>
+      <tr><th>Последние файлы</th><td id="fw-files">—</td></tr>
+    </table>
+    <p class="note">Файлы пяти форматов разбираются парсерами этапа 2 после
+    дозревания: keypoints, СКДО и метаданные сессий — в резерв,
+    оригиналы — в архив archive_dir (этап 5 плана).</p>
+  </section>
+
   <section class="card" id="card-sqlite">
     <h2>Локальный резерв SQLite → MySQL</h2>
     <table class="state">
@@ -224,6 +238,30 @@ async function captureNow() {
 }
 refreshShots();
 setInterval(refreshShots, 5000);
+</script>
+<script>
+async function refreshFiles() {
+  try {
+    const data = await (await fetch("/api/files")).json();
+    const st = data.state;
+    const run = document.getElementById("fw-running");
+    run.textContent = st.running ? "работает" : "остановлен";
+    run.className = st.running ? "ok" : "err";
+    document.getElementById("fw-dir").textContent = st.data_dir || "—";
+    document.getElementById("fw-stable").textContent = st.stable_s;
+    document.getElementById("fw-count").textContent =
+      fmtInt(st.processed) + " / " + fmtInt(st.errors);
+    const filesCell = document.getElementById("fw-files");
+    if (data.files.length) {
+      filesCell.innerHTML = data.files.slice(0, 5).map(f =>
+        "<div>" + (f.processed_at || "") + " — " + f.name +
+        " (" + f.kind + ", " + fmtInt(f.size || 0) + " Б)</div>").join("");
+    } else { filesCell.textContent = "пока ничего не обработано"; }
+  } catch (e) { /* обновимся на следующем такте */ }
+}
+refreshFiles();
+setInterval(refreshFiles, 5000);
+
 </script>
 </body>
 </html>

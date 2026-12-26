@@ -52,6 +52,7 @@ _DEFAULTS: List[Tuple[str, str, Optional[str]]] = [
     ("data_dir", r"C:\VCH325\Data", None),
     ("screens_dir", r".\screens", None),
     ("archive_dir", r".\archive", None),
+    ("file_stable_s", "3", "дозревание: размер файла стабилен N секунд до разбора"),
     # Планировщик (умолчания; переопределяются кнопками веб-интерфейса)
     ("default_mode", "single", "single | cycle | continuous"),
     ("default_measure_s", "3600", None),
