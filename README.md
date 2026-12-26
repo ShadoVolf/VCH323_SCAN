@@ -34,6 +34,16 @@
 - хранение в MySQL (база `vch325`, подключение и авторизация как в TCH2200) + локальный резерв SQLite с командой перезаписи в MySQL (план v1.1);
 - сборка в один exe (PyInstaller), вся конфигурация — в `settings.cfg` рядом с exe.
 
+## Быстрый старт (разработка)
+
+```bash
+python -m venv venv && source venv/bin/activate    # Windows: venv\Scripts\activate
+pip install -r requirements.txt
+python -m pytest                                   # запуск тестов одной командой
+```
+
+> `pywinauto` устанавливается только под Windows; на Linux монтаж `requirements.txt` может пропустить его — автотесты Этапа 3+ используют отложенный импорт и моки.
+
 ## Структура репозитория (по плану)
 
 ```text
@@ -96,3 +106,10 @@ python db_sync.py --dry-run   # посмотреть объём переноса
 Подробнее: [docs/sqlite_local_backup.md](docs/sqlite_local_backup.md).
 
 Код появится на этапах 0–12 плана. Первая версия приложения — релиз 1.0.
+
+## Ход разработки
+
+| Этап | Содержание | Статус |
+|---|---|---|
+| 0 | Каркас репозитория и среды | выполнено — ветка `dev`, pytest `2 passed` |
+| 1–12 | См. [план, глава 9](DEVELOPMENT_PLAN.md) | по графику |
