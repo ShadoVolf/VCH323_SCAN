@@ -9,8 +9,6 @@ import os
 import sys
 from pathlib import Path
 
-import pytest
-
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import fixture_files                                              # noqa: E402
@@ -72,7 +70,6 @@ def test_allan_cross_deviation_insufficient_blocks():
 
 def test_fsh_result_rows_offsets():
     """ФШ: 3 кривые × 6 отстроек 1…100 000 Гц, значения дБ/Гц."""
-    d = pytest.invoked_dir if False else None          # noqa: F841
     import tempfile
     tmp = tempfile.mkdtemp()
     path = fixture_files.make_spectrum_csv(os.path.join(tmp, "x.csv"))
