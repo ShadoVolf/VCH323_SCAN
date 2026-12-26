@@ -45,6 +45,7 @@
 | [docs/versions.md](docs/versions.md) | Markdown | История версий (задача 6) |
 | [docs/sqlite_local_backup.md](docs/sqlite_local_backup.md) | Markdown | Локальный резерв SQLite и перезапись в MySQL (план v1.1) |
 | [docs/protocol_stage3.md](docs/protocol_stage3.md) | Markdown | Протокол ручных испытаний управления окном ПО VCH325 (этап 3, задача 6) |
+| [docs/protocol_stage12.md](docs/protocol_stage12.md) | Markdown | Протокол приёмочных испытаний и релиза 1.0 (этап 12, таблица 26) |
 
 ## Кратко о проекте
 
