@@ -33,7 +33,7 @@ from auth import (Authenticator, AuthError, AuthUnavailableError,
                   TooManyAttemptsError)
 
 APP_NAME = "VCH325-WEB"
-APP_VERSION = "0.8.0"
+APP_VERSION = "1.0.0"
 
 BASE_DIR = Path(__file__).resolve().parent
 

@@ -15,6 +15,13 @@
 * **Этап 3 — управление окном ПО VCH325: выполнен** (поиск по заголовку, клики по подписи, чтение состояния, свёрнуто/перекрыто/занято/высокий DPI, захват PNG; `GET /api/vch/status`; протокол ручных испытаний — [docs/protocol_stage3.md](docs/protocol_stage3.md)).
 * **Этап 4 — захват скринов: выполнен** (таймер `screenshot_interval_s`, файлы `screens/дата/…` с учётом в `vch325_screenshots`; кнопка «Снять скрин сейчас» — `POST /api/screenshots/now`; страница [`/live`](/live) с раздачей PNG; опция `screenshot_ocr` выключена по умолчанию — значения из CSV).
 * **Этап 5 — мониторинг папки данных: выполнен** (watchdog + дозревание `file_stable_s`; разбор парсерами этапа 2 с записью keypoints, СКДО (отклонение Аллана) и метаданных сессий в резерв; журнал `vch325_files` без дублей; архив в `archive_dir`; `GET /api/files` + карточка на панели).
+* **Этап 6 — планировщик режимов: выполнен** (single/cycle/continuous, REST `/api/scheduler/*`, блокировки, индикация на панели, автозапуск, восстановление после перезапуска).
+* **Этап 7 — MySQL и авторизация: выполнен** (вход по таблице «пользователи», роли, cookie-сессии 12 ч, лимит попыток, первый старт — роли и admin; retention-очистка).
+* **Этап 8 — веб-интерфейс: выполнен** (кнопки Старт/Стоп, режимы, поля T/P; страницы /login, /sessions, /sessions/{id}, /log; экспорт CSV utf-8-sig).
+* **Этап 9 — собственные графики: выполнен** (Спектр с порогом шума, СКДО и кросс-СКДО, отсчёты; PNG с кэшем).
+* **План v1.2 — таблицы результатов измерения: выполнены** (СКДО 1/10/100 с по фильтрам ch0/ch1/cross, ФШ на отстройках 1–100 000 Гц, полные данные — SQLite с перезаписью в MySQL).
+* **Этапы 10–11 — сборка exe и документация: выполнены** (`vch325_web.spec`, `tools/make_exe.bat`; 10+ файлов docs/ + инструкция оператора).
+* **Этап 12 — релиз 1.0: автотесты выполнены** (233 passed); прогон на реальном приборе VCH-325 — при вводе в эксплуатацию ([docs/versions.md](docs/versions.md)).
 
 Ветки `main`/`dev`/`develop` слиты в единую линию (26.12.2026): за основу взята кодовая база `develop`, из `main` приняты протоколы приёмки, ключевые точки спектра (FR-08) и подлинные файлы данных; формат .inf/.dat верифицирован по подлинным файлам (приложение А).
 
@@ -25,7 +32,18 @@
 | [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md) | Markdown | Полный план разработки с чек-листом этапов (рабочая версия для GitHub) |
 | [docs/План_разработки_VCH325-WEB.docx](docs/План_разработки_VCH325-WEB.docx) | Word | Официальная версия плана для печати и согласования |
 | [docs/План_разработки_VCH325-WEB.pdf](docs/План_разработки_VCH325-WEB.pdf) | PDF | План для просмотра без Word |
-| [docs/sqlite_local_backup.md](docs/sqlite_local_backup.md) | Markdown | Локальный резерв SQLite и команда перезаписи в MySQL (план v1.1) |
+| [docs/installation.md](docs/installation.md) | Markdown | Установка: exe и исходники (этап 11, задача 2) |
+| [docs/configuration.md](docs/configuration.md) | Markdown | Все ключи settings.cfg (задача 2) |
+| [docs/architecture.md](docs/architecture.md) | Markdown | Модули, потоки данных, отказоустойчивость (задача 2) |
+| [docs/database.md](docs/database.md) | Markdown | Схема: таблицы данных, результаты v1.2, пользователи (задача 3) |
+| [docs/web_interface.md](docs/web_interface.md) | Markdown | Страницы и роли веб-интерфейса (задача 3) |
+| [docs/api.md](docs/api.md) | Markdown | Все вызовы REST API с примерами curl (задача 3) |
+| [docs/deployment.md](docs/deployment.md) | Markdown | Сборка exe, автозапуск, watchdog (задача 4) |
+| [docs/troubleshooting.md](docs/troubleshooting.md) | Markdown | Поиск неисправностей по симптомам (задача 4) |
+| [docs/development.md](docs/development.md) | Markdown | Среда разработчика, конвенции, тесты (задача 4) |
+| [docs/operator_guide.md](docs/operator_guide.md) | Markdown | Инструкция оператора: режимы, кнопки, чтение результатов (задача 5) |
+| [docs/versions.md](docs/versions.md) | Markdown | История версий (задача 6) |
+| [docs/sqlite_local_backup.md](docs/sqlite_local_backup.md) | Markdown | Локальный резерв SQLite и перезапись в MySQL (план v1.1) |
 | [docs/protocol_stage3.md](docs/protocol_stage3.md) | Markdown | Протокол ручных испытаний управления окном ПО VCH325 (этап 3, задача 6) |
 
 ## Кратко о проекте
