@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ app_name }} — история сессий</title>
+<link rel="stylesheet" href="/static/style.css">
+<style>
+table.sessions { width: 100%; border-collapse: collapse; }
+table.sessions th, table.sessions td { padding: 6px 10px; text-align: left; }
+table.sessions th { background: #2c3e50; color: #fff; }
+table.sessions tr:nth-child(even) { background: #f4f6f8; }
+.filters { display: flex; flex-wrap: wrap; gap: 10px; margin: 12px 0; }
+.filters input, .filters select { padding: 6px; }
+.pager { margin: 14px 0; display: flex; gap: 8px; flex-wrap: wrap; }
+.pager a, .pager span.cur { padding: 4px 10px; border: 1px solid #ccc;
+  text-decoration: none; border-radius: 4px; }
+.pager span.cur { background: #2c3e50; color: #fff; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">{{ app_name }} <span class="version">v{{ version }}</span></div>
+  <div class="subtitle">История сессий измерения — фильтры по датам и режиму</div>
+</header>
+<main>
+  <section class="card">
+    <h2>Сессии ({{ total }})</h2>
+    <form method="get" action="/sessions" class="filters">
+      <label>С <input type="date" name="from" value="{{ f_from }}"></label>
+      <label>по <input type="date" name="to" value="{{ f_to }}"></label>
+      <label>Режим
+        <select name="mode">
+          <option value="">все</option>
+          <option value="single" {% if f_mode == 'single' %}selected{% endif %}>разовый</option>
+          <option value="cycle" {% if f_mode == 'cycle' %}selected{% endif %}>цикл</option>
+          <option value="continuous" {% if f_mode == 'continuous' %}selected{% endif %}>непрерывный</option>
+        </select>
+      </label>
+      <button type="submit">Фильтровать</button>
+    </form>
+    <div style="overflow-x: auto;">
+    <table class="sessions">
+      <tr><th>id</th><th>Начало</th><th>Окончание</th><th>Режим</th>
+          <th>T, с</th><th>P, с</th><th>Оператор</th><th>Заметка</th></tr>
+      {% for r in rows %}
+      <tr>
+        <td><a href="/sessions/{{ r.id }}">#{{ r.id }}</a></td>
+        <td>{{ r.started_at }}</td>
+        <td>{{ r.stopped_at or '—' }}</td>
+        <td>{{ mode_labels.get(r.mode, r.mode) }}</td>
+        <td>{{ r.measure_s or '—' }}</td>
+        <td>{{ r.pause_s if r.pause_s is not none else '—' }}</td>
+        <td>{{ r.operator or '—' }}</td>
+        <td>{{ r.note or '' }}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="8">Сессий по фильтру нет.</td></tr>
+      {% endfor %}
+    </table>
+    </div>
+    <div class="pager">
+      {% if page > 1 %}<a href="?page={{ page - 1 }}&from={{ f_from }}&to={{ f_to }}&mode={{ f_mode }}">← назад</a>{% endif %}
+      <span class="cur">{{ page }} / {{ pages }}</span>
+      {% if page < pages %}<a href="?page={{ page + 1 }}&from={{ f_from }}&to={{ f_to }}&mode={{ f_mode }}">вперёд →</a>{% endif %}
+    </div>
+  </section>
+  <p><a href="/">← Панель управления</a> · <a href="/log">Журнал</a></p>
+</main>
+</body>
+</html>

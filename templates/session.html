@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ app_name }} — сессия #{{ sess.id }}</title>
+<link rel="stylesheet" href="/static/style.css">
+<style>
+table.st { border-collapse: collapse; }
+table.st th, table.st td { padding: 5px 10px; text-align: left; }
+table.st th { background: #2c3e50; color: #fff; }
+h3 { margin-top: 18px; }
+img.plot { max-width: 100%; height: auto; border: 1px solid #ccc; }
+.shots img { max-width: 100%; height: auto; border: 1px solid #ccc; }
+table.skdo td, table.fsh td { padding: 4px 8px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">{{ app_name }} <span class="version">v{{ version }}</span></div>
+  <div class="subtitle">Карточка сессии измерения</div>
+</header>
+<main>
+  <section class="card">
+    <h2>Сессия #{{ sess.id }} — {{ mode_label }}</h2>
+    <table class="st">
+      <tr><th>Начало</th><td>{{ sess.started_at }}</td></tr>
+      <tr><th>Окончание</th><td>{{ sess.stopped_at or '—' }}</td></tr>
+      <tr><th>Режим</th><td>{{ mode_label }}</td></tr>
+      <tr><th>T, с</th><td>{{ sess.measure_s or '—' }}</td></tr>
+      <tr><th>P, с</th><td>{{ sess.pause_s if sess.pause_s is not none else '—' }}</td></tr>
+      <tr><th>Оператор</th><td>{{ sess.operator or '—' }}</td></tr>
+      <tr><th>Заметка</th><td>{{ sess.note or '' }}</td></tr>
+    </table>
+    <p>
+      <a class="btn" href="/sessions/{{ sess.id }}/export.csv">Экспорт CSV (utf-8-sig)</a>
+      · <a href="/sessions/{{ sess.id }}/plot/spectrum">PNG «Спектр»</a>
+      · <a href="/sessions/{{ sess.id }}/plot/skdo">PNG «СКДО»</a>
+      · <a href="/sessions/{{ sess.id }}/plot/readouts">PNG «Отсчёты»</a>
+    </p>
+  </section>
+
+  <section class="card">
+    <h3>Результаты СКДО — окна 1/10/100 с по фильтрам</h3>
+    <div style="overflow-x: auto;">
+    <table class="skdo">
+      <tr><th>Фильтр</th><th>τ, с</th><th>Отклонение</th></tr>
+      {% for r in skdo %}
+      <tr><td>{{ r.filter }}</td><td>{{ r.tau_s | int }}</td>
+          <td>{{ '%.6e' | format(r.value) }}</td></tr>
+      {% else %}
+      <tr><td colspan="3">Пока нет данных СКДО для сессии.</td></tr>
+      {% endfor %}
+    </table>
+    </div>
+  </section>
+
+  <section class="card">
+    <h3>Фазовые шумы — отстройки 1…100 000 Гц</h3>
+    <div style="overflow-x: auto;">
+    <table class="fsh">
+      <tr><th>Кривая</th><th>Отстройка, Гц</th><th>Уровень, дБ/Гц</th></tr>
+      {% for r in fsh %}
+      <tr><td>{{ r.curve }}</td><td>{{ r.offset_hz | int }}</td>
+          <td>{{ '%.2f' | format(r.level_db) }}</td></tr>
+      {% else %}
+      <tr><td colspan="3">Пока нет данных ФШ для сессии.</td></tr>
+      {% endfor %}
+    </table>
+    </div>
+  </section>
+
+  <section class="card">
+    <h3>Графики (этап 9)</h3>
+    <p><img class="plot" src="/sessions/{{ sess.id }}/plot/skdo"
+      alt="СКДО и кросс-СКДО сессии"></p>
+    <p><img class="plot" src="/sessions/{{ sess.id }}/plot/spectrum"
+      alt="Спектр сессии"></p>
+    <p><img class="plot" src="/sessions/{{ sess.id }}/plot/readouts"
+      alt="Отсчёты каналов сессии"></p>
+    <p class="note">График пуст, если данные этого вида ещё не
+    обрабатывались в сессии.</p>
+  </section>
+
+  <section class="card shots">
+    <h3>Скрины окна ПО VCH325</h3>
+    {% for s in screenshots %}
+    <p><img src="/screens/{{ s.path }}" alt="Скрин {{ s.ts }}">
+      <div class="note">{{ s.ts }} · {{ s.kind }}</div></p>
+    {% else %}
+    <p class="note">Скринов этой сессии нет.</p>
+    {% endfor %}
+  </section>
+  <p><a href="/sessions">← История сессий</a> · <a href="/">Панель</a></p>
+</main>
+</body>
+</html>

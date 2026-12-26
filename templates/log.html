@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ app_name }} — журнал</title>
+<link rel="stylesheet" href="/static/style.css">
+<style>
+table.log { width: 100%; border-collapse: collapse; }
+table.log th, table.log td { padding: 5px 8px; text-align: left; }
+table.log th { background: #2c3e50; color: #fff; }
+tr.INFO { background: #fff; }
+tr.WARNING { background: #fff8e1; }
+tr.ERROR { background: #fdecea; }
+.filters { display: flex; flex-wrap: wrap; gap: 10px; margin: 12px 0; }
+.pager { margin: 14px 0; display: flex; gap: 8px; flex-wrap: wrap; }
+.pager a, .pager span.cur { padding: 4px 10px; border: 1px solid #ccc;
+  text-decoration: none; border-radius: 4px; }
+.pager span.cur { background: #2c3e50; color: #fff; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">{{ app_name }} <span class="version">v{{ version }}</span></div>
+  <div class="subtitle">Журнал событий — фильтры по уровню и источнику</div>
+</header>
+<main>
+  <section class="card">
+    <h2>События ({{ total }})</h2>
+    <form method="get" action="/log" class="filters">
+      <label>Уровень
+        <select name="level">
+          <option value="">все</option>
+          {% for lv in ('INFO', 'WARNING', 'ERROR') %}
+          <option value="{{ lv }}" {% if f_level == lv %}selected{% endif %}>{{ lv }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>Источник
+        <select name="source">
+          <option value="">все</option>
+          {% for src in ('scheduler', 'screen_grab', 'watcher', 'db', 'web') %}
+          <option value="{{ src }}" {% if f_source == src %}selected{% endif %}>{{ src }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <button type="submit">Фильтровать</button>
+    </form>
+    <div style="overflow-x: auto;">
+    <table class="log">
+      <tr><th>Время</th><th>Уровень</th><th>Источник</th><th>Сообщение</th></tr>
+      {% for r in rows %}
+      <tr class="{{ r.level }}">
+        <td>{{ r.ts }}</td>
+        <td>{{ r.level }}</td>
+        <td>{{ r.source }}</td>
+        <td>{{ r.message }}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="4">Событий по фильтру нет.</td></tr>
+      {% endfor %}
+    </table>
+    </div>
+    <div class="pager">
+      {% if page > 1 %}<a href="?page={{ page - 1 }}&level={{ f_level }}&source={{ f_source }}">← назад</a>{% endif %}
+      <span class="cur">{{ page }} / {{ pages }}</span>
+      {% if page < pages %}<a href="?page={{ page + 1 }}&level={{ f_level }}&source={{ f_source }}">вперёд →</a>{% endif %}
+    </div>
+  </section>
+  <p><a href="/">← Панель управления</a> · <a href="/sessions">История сессий</a></p>
+</main>
+</body>
+</html>

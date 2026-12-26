@@ -383,6 +383,140 @@ class LocalDB:
                     f"незакрытые сессии не обработаны: {exc}") from exc
         return ids
 
+
+    # --- Чтение для веб-интерфейса (этап 8, таблица 22) ----------------------
+
+    def list_sessions(self, date_from: Optional[str] = None,
+                      date_to: Optional[str] = None,
+                      mode: Optional[str] = None,
+                      limit: int = 50, offset: int = 0) -> List[Dict]:
+        """История сессий: фильтры по датам и режиму, пагинация.
+
+        Даты — 'YYYY-MM-DD' или полная метка; сравнение по префиксу
+        started_at (SQLite LIKE). Возвращает строки с id, режимом,
+        длительностями, оператором, заметкой и числом событий сессии.
+        """
+        sql = ("SELECT id, started_at, stopped_at, mode, measure_s, "
+               "pause_s, operator, note FROM vch325_sessions")
+        where, params = [], []
+        if date_from:
+            where.append("started_at >= ?")
+            params.append(date_from)
+        if date_to:
+            where.append("started_at <= ?")
+            params.append(date_to + " 23:59:59" if len(date_to) == 10
+                          else date_to)
+        if mode:
+            where.append("mode = ?")
+            params.append(mode)
+        if where:
+            sql += " WHERE " + " AND ".join(where)
+        sql += " ORDER BY id DESC LIMIT ? OFFSET ?"
+        params += [limit, offset]
+        with self._conn() as conn:
+            rows = conn.execute(sql, params).fetchall()
+        return [dict(r) for r in rows]
+
+    def count_sessions(self, date_from: Optional[str] = None,
+                       date_to: Optional[str] = None,
+                       mode: Optional[str] = None) -> int:
+        """Число сессий под фильтром (пагинация /sessions)."""
+        sql = "SELECT COUNT(*) FROM vch325_sessions"
+        where, params = [], []
+        if date_from:
+            where.append("started_at >= ?")
+            params.append(date_from)
+        if date_to:
+            where.append("started_at <= ?")
+            params.append(date_to + " 23:59:59" if len(date_to) == 10
+                          else date_to)
+        if mode:
+            where.append("mode = ?")
+            params.append(mode)
+        if where:
+            sql += " WHERE " + " AND ".join(where)
+        with self._conn() as conn:
+            return int(conn.execute(sql, params).fetchone()[0])
+
+    def get_session(self, session_id: int) -> Optional[Dict]:
+        """Карточка сессии: параметры и пометки (страница сессии)."""
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT id, started_at, stopped_at, mode, measure_s, "
+                "pause_s, operator, note FROM vch325_sessions "
+                "WHERE id = ?", (session_id,)).fetchone()
+        return dict(row) if row else None
+
+    def session_events(self, session_id: int,
+                       limit: int = 200) -> List[Dict]:
+        """События сессии (карточка сессии, /log с фильтром по сессии)."""
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT ts, level, source, message FROM vch325_events "
+                "WHERE session_id = ? OR session_id IS NULL "
+                "ORDER BY id DESC LIMIT ?", (session_id, limit)).fetchall()
+        return [dict(r) for r in rows]
+
+    def list_events(self, level: Optional[str] = None,
+                    source: Optional[str] = None,
+                    limit: int = 100, offset: int = 0) -> List[Dict]:
+        """Журнал /log: фильтры по уровню и источнику, пагинация."""
+        sql = "SELECT ts, level, source, message FROM vch325_events"
+        where, params = [], []
+        if level:
+            where.append("level = ?")
+            params.append(level)
+        if source:
+            where.append("source = ?")
+            params.append(source)
+        if where:
+            sql += " WHERE " + " AND ".join(where)
+        sql += " ORDER BY id DESC LIMIT ? OFFSET ?"
+        params += [limit, offset]
+        with self._conn() as conn:
+            rows = conn.execute(sql, params).fetchall()
+        return [dict(r) for r in rows]
+
+    def count_events(self, level: Optional[str] = None,
+                     source: Optional[str] = None) -> int:
+        with self._conn() as conn:
+            sql = "SELECT COUNT(*) FROM vch325_events"
+            where, params = [], []
+            if level:
+                where.append("level = ?")
+                params.append(level)
+            if source:
+                where.append("source = ?")
+                params.append(source)
+            if where:
+                sql += " WHERE " + " AND ".join(where)
+            return int(conn.execute(sql, params).fetchone()[0])
+
+    def session_results(self, session_id: int) -> Dict[str, List[Dict]]:
+        """Результаты измерения сессии — таблицы v1.2 (карточка).
+
+        Возвращает срезы: СКДО по фильтрам (окна 1/10/100 с), ФШ на
+        отстройках 1…100 000 Гц и точки полных данных (графики).
+        """
+        out: Dict[str, List[Dict]] = {}
+        with self._conn() as conn:
+            out["skdo"] = [dict(r) for r in conn.execute(
+                "SELECT filter, tau_s, value, ts FROM vch325_skdo_results "
+                "WHERE session_id = ? ORDER BY filter, tau_s",
+                (session_id,)).fetchall()]
+            out["fsh"] = [dict(r) for r in conn.execute(
+                "SELECT curve, offset_hz, level_db, ts FROM vch325_fsh_results "
+                "WHERE session_id = ? ORDER BY curve, offset_hz",
+                (session_id,)).fetchall()]
+            out["measurements"] = [dict(r) for r in conn.execute(
+                "SELECT kind, label, x, y FROM vch325_measurements "
+                "WHERE session_id = ? ORDER BY kind, label, x LIMIT 20000",
+                (session_id,)).fetchall()]
+            out["screenshots"] = [dict(r) for r in conn.execute(
+                "SELECT ts, kind, path FROM vch325_screenshots "
+                "WHERE session_id = ? ORDER BY id", (session_id,)).fetchall()]
+        return out
+
     # --- Чтение и синхронизация ----------------------------------------------
 
     def fetch_from(self, table: str, after_rowid: int,
@@ -468,6 +602,7 @@ class LocalDB:
         """Последние обработанные файлы данных (панель — этап 5, задача 4).
 
         Журнал vch325_files: имя, формат, размер, статусы-строки
+        processed_at; повторные запуски не создают дублей (ключ имя+размер).
         processed_at; повторные запуски не создают дублей (ключ имя+размер).
         """
         with self._conn() as conn:

@@ -168,8 +168,12 @@ def get_vch_control() -> Optional[vch_control.VchControl]:
 
 # --- Веб-приложение (этап 1, задача 3) --------------------------------------
 
+from urllib.parse import quote  # noqa: E402
+
+import plots  # noqa: E402
 from fastapi import FastAPI, HTTPException, Request  # noqa: E402
-from fastapi.responses import FileResponse, JSONResponse  # noqa: E402
+from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse,  # noqa: E402
+                                RedirectResponse, Response)
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 from fastapi.templating import Jinja2Templates  # noqa: E402
 
@@ -858,6 +862,284 @@ def api_files():
         "errors": watcher.errors if watcher else 0,
     }
     return {"state": state, "files": files}
+
+
+# --- Веб-интерфейс этапа 8 (таблица 22) ----------------------------------------
+
+MODE_LABELS = {"single": "разовый", "cycle": "цикл",
+               "continuous": "непрерывный"}
+
+
+def _q(request: Request, name: str, default: str = "") -> str:
+    return str(request.query_params.get(name, default)).strip()
+
+
+@app.get("/login", response_class=HTMLResponse)
+def login_page(request: Request):
+    """Страница входа (таблица 19: POST формы → /api/login)."""
+    user = _current_user(request)
+    if user is not None:
+        return RedirectResponse("/", status_code=303)
+    return templates.TemplateResponse(request, "login.html", {
+        "app_name": APP_NAME, "version": APP_VERSION,
+        "error": _q(request, "error"),
+    })
+
+
+@app.post("/login-form")
+async def login_form(request: Request):
+    """Обработка формы входа: HTML-POST → cookie → редирект."""
+    auth = get_auth()
+    if auth is None:
+        return RedirectResponse(
+            "/login?error=" + quote("авторизация недоступна"), status_code=303)
+    body = await request.form()
+    login_name = str(body.get("login", "")).strip()
+    password = str(body.get("password", ""))
+    target = str(body.get("next", "/") or "/")
+    if not target.startswith("/"):
+        target = "/"
+    try:
+        data = auth.login(login_name, password)
+    except TooManyAttemptsError as exc:
+        return RedirectResponse(
+            "/login?error=" + quote(str(exc)), status_code=303)
+    except AuthError:
+        return RedirectResponse(
+            "/login?error=" + quote("неверный логин или пароль"),
+            status_code=303)
+    except AuthUnavailableError as exc:
+        return RedirectResponse(
+            "/login?error=" + quote(str(exc)), status_code=303)
+    response = RedirectResponse(target, status_code=303)
+    response.set_cookie(
+        SESSION_COOKIE, data["session_id"],
+        max_age=data["expires_s"], httponly=True, samesite="lax")
+    logger.info("Вход (форма): %s", login_name)
+    return response
+
+
+@app.get("/logout")
+def logout_link(request: Request):
+    """Ссылка выхода на страницах: удаляет сессию и cookie."""
+    auth = get_auth()
+    if auth is not None:
+        auth.logout(request.cookies.get(SESSION_COOKIE))
+    response = RedirectResponse("/", status_code=303)
+    response.delete_cookie(SESSION_COOKIE)
+    return response
+
+
+@app.get("/sessions")
+def sessions_page(request: Request):
+    """История сессий: фильтры по датам и режиму, пагинация (задача 3)."""
+    local = get_local_db()
+    date_from, date_to = _q(request, "from"), _q(request, "to")
+    mode = _q(request, "mode") or None
+    page = max(1, _q(request, "page", "1") and int(_q(request, "page", "1") or 1))
+    per_page = 20
+    total = local.count_sessions(date_from, date_to, mode) if local else 0
+    rows = (local.list_sessions(date_from, date_to, mode, per_page,
+                                 (page - 1) * per_page)
+            if local else [])
+    return templates.TemplateResponse(request, "sessions.html", {
+        "app_name": APP_NAME, "version": APP_VERSION,
+        "rows": rows, "total": total, "page": page,
+        "pages": max(1, (total + per_page - 1) // per_page),
+        "mode_labels": MODE_LABELS,
+        "f_from": date_from, "f_to": date_to, "f_mode": mode or "",
+    })
+
+
+@app.get("/sessions/{session_id}")
+def session_card(request: Request, session_id: int):
+    """Карточка сессии: параметры, результаты, графики, скрины (задача 4)."""
+    local = get_local_db()
+    sess = local.get_session(session_id) if local else None
+    if sess is None:
+        raise HTTPException(404, "сессия не найдена")
+    results = (local.session_results(session_id) if local
+               else {"skdo": [], "fsh": [], "measurements": [],
+                     "screenshots": []})
+    return templates.TemplateResponse(request, "session.html", {
+        "app_name": APP_NAME, "version": APP_VERSION,
+        "sess": sess, "mode_label": MODE_LABELS.get(sess["mode"],
+                                                   sess["mode"]),
+        "skdo": results["skdo"], "fsh": results["fsh"],
+        "screenshots": results["screenshots"],
+        "measurements": results["measurements"][:500],
+        "session_id": session_id,
+    })
+
+
+@app.get("/sessions/{session_id}/export.csv")
+def session_export_csv(session_id: int):
+    """Экспорт результатов сессии в CSV utf-8-sig для Excel (задача 4,
+    FR-11: ключевые точки, СКДО, ФШ — срезы таблиц v1.2)."""
+    local = get_local_db()
+    if local is None or local.get_session(session_id) is None:
+        raise HTTPException(404, "сессия не найдена")
+    results = local.session_results(session_id)
+    import io
+    buf = io.StringIO()
+    buf.write("Категория;Метка;X;Y\r\n")
+    for r in results["skdo"]:
+        buf.write(f"СКДО;фильтр {r['filter']} tau {r['tau_s']:.0f} с;"
+                  f";{r['value']:.6e}\r\n")
+    for r in results["fsh"]:
+        buf.write(f"ФШ;{r['curve']} {r['offset_hz']:.0f} Гц;"
+                  f"{r['level_db']:.4f}\r\n")
+    for m in results["measurements"]:
+        buf.write(f"{m['kind']};{m['label']};{m['x']:.6g};{m['y']:.6g}\r\n")
+    data = buf.getvalue().encode("utf-8-sig")
+    return Response(
+        content=data,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition":
+                 f'attachment; filename="session_{session_id}.csv"'})
+
+
+@app.get("/log")
+def log_page(request: Request):
+    """Журнал событий: фильтры по уровню и источнику (задача 5)."""
+    local = get_local_db()
+    level, source = _q(request, "level") or None, _q(request, "source") or None
+    page = max(1, int(_q(request, "page", "1") or 1))
+    per_page = 50
+    total = local.count_events(level, source) if local else 0
+    rows = (local.list_events(level, source, per_page,
+                              (page - 1) * per_page) if local else [])
+    return templates.TemplateResponse(request, "log.html", {
+        "app_name": APP_NAME, "version": APP_VERSION,
+        "rows": rows, "total": total, "page": page,
+        "pages": max(1, (total + per_page - 1) // per_page),
+        "f_level": level or "", "f_source": source or "",
+    })
+
+
+@app.get("/api/sessions")
+def api_sessions(request: Request):
+    """GET /api/sessions?from&to&page — список сессий (таблица 12)."""
+    local = get_local_db()
+    if local is None:
+        return {"sessions": [], "total": 0}
+    date_from, date_to = _q(request, "from"), _q(request, "to")
+    mode = _q(request, "mode") or None
+    page = max(1, int(_q(request, "page", "1") or 1))
+    per_page = 50
+    total = local.count_sessions(date_from, date_to, mode)
+    rows = local.list_sessions(date_from, date_to, mode, per_page,
+                               (page - 1) * per_page)
+    return {"sessions": rows, "total": total, "page": page}
+
+
+@app.get("/api/sessions/{session_id}/values")
+def api_session_values(session_id: int):
+    """Значения сессии: СКДО, ФШ, события (таблица 12)."""
+    local = get_local_db()
+    if local is None or local.get_session(session_id) is None:
+        raise HTTPException(404, "сессия не найдена")
+    return local.session_results(session_id)
+
+
+# --- Собственные графики (этап 9, таблица 23) ---------------------------------
+
+@app.get("/plots/spectrum")
+def api_plot_spectrum():
+    """PNG «Спектр» по последнему CSV в data_dir (задача 1)."""
+    s = ensure_settings()
+    path = _latest_data_file(s, ".csv")
+    if path is None:
+        raise HTTPException(404, "CSV спектров в папке данных нет")
+    return Response(content=plots.plot_from_file(str(path)),
+                    media_type="image/png")
+
+
+@app.get("/plots/skdo")
+def api_plot_skdo():
+    """PNG «СКДО и кросс-СКДО» по последним ch0/ch1 (задача 2)."""
+    s = ensure_settings()
+    ch0 = _latest_data_file(s, "ch0.txt")
+    ch1 = _latest_data_file(s, "ch1.txt")
+    values0 = _channel_values(ch0)
+    values1 = _channel_values(ch1)
+    if not values0 and not values1:
+        raise HTTPException(404, "файлы каналов в папке данных нет")
+    return Response(content=plots.plot_skdo(values0, values1),
+                    media_type="image/png")
+
+
+@app.get("/plots/readouts")
+def api_plot_readouts():
+    """PNG «Отсчёты частоты и фазы» по последним ch0/ch1 (задача 3)."""
+    s = ensure_settings()
+    ch0 = _latest_data_file(s, "ch0.txt")
+    ch1 = _latest_data_file(s, "ch1.txt")
+    values0 = _channel_values(ch0)
+    values1 = _channel_values(ch1)
+    if not values0 and not values1:
+        raise HTTPException(404, "файлы каналов в папке данных нет")
+    return Response(content=plots.plot_readouts(values0, values1),
+                    media_type="image/png")
+
+
+@app.get("/sessions/{session_id}/plot/{kind}")
+def api_session_plot(session_id: int, kind: str):
+    """PNG графика сессии: spectrum | skdo | readouts (задача 4)."""
+    local = get_local_db()
+    if local is None or local.get_session(session_id) is None:
+        raise HTTPException(404, "сессия не найдена")
+    if kind not in ("spectrum", "skdo", "readouts"):
+        raise HTTPException(422, "kind: spectrum, skdo или readouts")
+    results = local.session_results(session_id)
+    meas = results["measurements"]
+    spec_points = [m for m in meas if m["kind"] == "spectrum"]
+    if kind == "spectrum" and spec_points:
+        from parsers import SpectrumData
+        curves: Dict[str, List[float]] = {}
+        grid: List[float] = []
+        for m in spec_points:
+            if m["label"] not in curves:
+                curves[m["label"]] = []
+                grid.append(float(m["x"]))
+            curves[m["label"]].append(float(m["y"]))
+        spectrum = SpectrumData(f"session_{session_id}", grid, curves)
+        return Response(content=plots.plot_spectrum(spectrum),
+                        media_type="image/png")
+    ch0 = [float(m["y"]) for m in meas
+           if m["kind"] == "sample" and m["label"] == "ch0"]
+    ch1 = [float(m["y"]) for m in meas
+           if m["kind"] == "sample" and m["label"] == "ch1"]
+    if kind == "readouts":
+        return Response(content=plots.plot_readouts(ch0, ch1),
+                        media_type="image/png")
+    return Response(content=plots.plot_skdo(ch0, ch1),
+                    media_type="image/png")
+
+
+def _latest_data_file(settings: Dict[str, str], suffix: str) -> Optional[Path]:
+    """Последний файл данных с суффиксом в data_dir (для графиков)."""
+    data_dir = Path(config_loader.resolve_path(
+        settings.get("data_dir", r"C:\VCH325\Data")))
+    try:
+        files = sorted((f for f in data_dir.rglob("*")
+                        if f.is_file() and f.name.lower().endswith(
+                            suffix.lower().lstrip("."))),
+                       key=lambda f: f.stat().st_mtime, reverse=True)
+    except OSError:
+        return None
+    return files[0] if files else None
+
+
+def _channel_values(path: Optional[Path]) -> List[float]:
+    if path is None:
+        return []
+    try:
+        import parsers
+        return parsers.parse_channel_txt(str(path)).values
+    except Exception as exc:                        # noqa: BLE001
+        logger.warning("Канал %s не прочитан: %s", path, exc)
+        return []
 
 
 # --- Запуск -----------------------------------------------------------------

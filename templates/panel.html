@@ -92,15 +92,33 @@
     Команды — REST API; интерфейс кнопок — этап 8 (раздел 9.9).</p>
   </section>
 
-  <section class="card">
+  <section class="card" id="card-control">
     <h2>Панель управления</h2>
-    <p class="note">Кнопки «Старт»/«Стоп» и выбор режима в веб-интерфейсе —
-    этап 8 плана разработки (раздел 9.9). Управление доступно через
-    POST /api/scheduler/start и /stop уже сейчас.</p>
+    <form id="start-form" class="controls">
+      <label>Режим
+        <select id="ctrl-mode">
+          <option value="single">разовый (T с)</option>
+          <option value="cycle">цикл: замер T с — пауза P с</option>
+          <option value="continuous">непрерывный</option>
+        </select>
+      </label>
+      <label>T, с (1–86400) <input type="number" id="ctrl-t" value="3600"
+        min="1" max="86400" required></label>
+      <label>P, с (0–86400) <input type="number" id="ctrl-p" value="0"
+        min="0" max="86400"></label>
+      <label>Циклов (для режима «цикл», пустое — до «Стоп»)
+        <input type="number" id="ctrl-cycles" min="1"></label>
+      <button type="button" id="btn-start" onclick="startMeasure()">Старт</button>
+      <button type="button" id="btn-stop" class="danger"
+        onclick="stopMeasure()">Стоп</button>
+    </form>
+    <p class="note" id="ctrl-message"></p>
   </section>
   <p><a href="/healthz">/healthz</a> — проверка живости процесса (мониторинг, автозапуск).</p>
 </main>
 <footer>
+  <a href="/live">Живой обзор</a> · <a href="/sessions">История сессий</a>
+  · <a href="/log">Журнал</a> · <a href="/login">Вход</a><br>
   <a href="https://github.com/ShadoVolf/VCH323_SCAN/blob/develop/DEVELOPMENT_PLAN.md">План разработки</a>
   · <a href="https://github.com/ShadoVolf/VCH323_SCAN/blob/develop/docs/sqlite_local_backup.md">Локальный резерв SQLite</a>
 </footer>
@@ -327,6 +345,49 @@ async function refreshAuth() {
 }
 refreshAuth();
 setInterval(refreshAuth, 10000);
+
+async function startMeasure() {
+  const msg = document.getElementById("ctrl-message");
+  const body = {
+    mode: document.getElementById("ctrl-mode").value,
+    measure_s: parseInt(document.getElementById("ctrl-t").value, 10),
+    pause_s: parseInt(document.getElementById("ctrl-p").value, 10) || 0
+  };
+  const cycles = document.getElementById("ctrl-cycles").value;
+  if (cycles) body.cycles = parseInt(cycles, 10);
+  try {
+    const resp = await fetch("/api/scheduler/start", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(body)
+    });
+    if (resp.status === 409) {
+      msg.textContent = "Замер уже идёт — сначала «Стоп».";
+    } else if (!resp.ok) {
+      const err = await resp.json().catch(() => ({}));
+      msg.textContent = "Старт не принят: " + (err.detail || resp.status);
+    } else {
+      msg.textContent = "Замер запущен.";
+      setTimeout(refreshScheduler, 300);
+    }
+  } catch (e) { msg.textContent = "Сервер недоступен."; }
+}
+
+async function stopMeasure() {
+  const msg = document.getElementById("ctrl-message");
+  try {
+    const resp = await fetch("/api/scheduler/stop", {method: "POST"});
+    if (resp.status === 409) {
+      msg.textContent = "Замер не активен.";
+    } else if (!resp.ok) {
+      const err = await resp.json().catch(() => ({}));
+      msg.textContent = "Стоп не принят: " + (err.detail || resp.status);
+    } else {
+      msg.textContent = "Замер остановлен.";
+      setTimeout(refreshScheduler, 300);
+    }
+  } catch (e) { msg.textContent = "Сервер недоступен."; }
+}
 
 </script>
 </body>
