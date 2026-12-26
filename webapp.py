@@ -20,7 +20,7 @@ import sys
 import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Dict, List, Optional
 
 import config_loader
 import db
@@ -450,8 +450,13 @@ def get_auth() -> Optional[Authenticator]:
             return _auth
         if _auth_error:
             return None
-        _auth = Authenticator(ensure_settings(),
-                              connect=_mysql_connect_factory())
+        try:
+            _auth = Authenticator(ensure_settings(),
+                                  connect=_mysql_connect_factory())
+        except Exception as exc:                     # noqa: BLE001
+            logger.error("Инициализация авторизации не удалась: %s", exc)
+            _auth_error = str(exc)
+            return None
         return _auth
 
 
@@ -552,6 +557,7 @@ def api_db_cleanup(request: Request):
         raise HTTPException(503, str(exc))
     logger.info("Очистка запущена %s: %s", user["login"], report)
     return report
+
 
 
 
