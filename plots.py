@@ -25,7 +25,7 @@ import hashlib
 import logging
 import threading
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence
 
 logger = logging.getLogger("vch325.plots")
 
