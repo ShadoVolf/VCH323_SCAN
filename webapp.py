@@ -13,6 +13,7 @@ settings.cfg, журналирование, FastAPI-сервер с панель
 from __future__ import annotations
 
 import argparse
+import time
 import logging
 import logging.handlers
 import sys
@@ -28,9 +29,11 @@ import local_db
 import scheduler
 import screen_grab
 import vch_control
+from auth import (Authenticator, AuthError, AuthUnavailableError,
+                  TooManyAttemptsError)
 
 APP_NAME = "VCH325-WEB"
-APP_VERSION = "0.7.0"
+APP_VERSION = "0.8.0"
 
 BASE_DIR = Path(__file__).resolve().parent
 
@@ -166,7 +169,7 @@ def get_vch_control() -> Optional[vch_control.VchControl]:
 # --- Веб-приложение (этап 1, задача 3) --------------------------------------
 
 from fastapi import FastAPI, HTTPException, Request  # noqa: E402
-from fastapi.responses import FileResponse  # noqa: E402
+from fastapi.responses import FileResponse, JSONResponse  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 from fastapi.templating import Jinja2Templates  # noqa: E402
 
@@ -302,11 +305,13 @@ def get_scheduler() -> Optional[scheduler.Scheduler]:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Запуск и остановка фоновых потоков (этапы 4–6).
+    """Запуск и остановка фоновых потоков (этапы 4–7).
 
     Задача 5 (таблица 20): при scheduler_autostart=1 режим
     default_mode/default_measure_s/default_pause_s запускается сам;
     восстановление незакрытых сессий выполняется до автозапуска.
+    Задачи 3 и 5 (таблица 21): роли и admin создаются при старте,
+    retention-очистка гоняется по расписанию раз в сутки.
     """
     grab = watcher = sch = None
     if not no_background_mode:
@@ -319,6 +324,10 @@ async def lifespan(app: FastAPI):
             watcher.start()
         if sch is not None:
             _scheduler_autostart(sch)
+    _first_start_auth()                 # роли и admin (задача 5, таблица 21)
+    _retention_loop = threading.Thread(
+        target=_retention_daemon, daemon=True, name="retention")
+    _retention_loop.start()
     yield
     if watcher is not None:
         watcher.stop()
@@ -326,6 +335,64 @@ async def lifespan(app: FastAPI):
         grab.stop()
     if sch is not None:
         sch.stop()                      # активная сессия закрывается с пометкой
+
+
+def _mysql_connect_factory():
+    """Фабрика подключений MySQL для auth и очистки (на время операции)."""
+    s = ensure_settings()
+
+    def connect():
+        my = db.MySQL(s)
+        my.connect()
+        return my
+    return connect
+
+
+def _first_start_auth() -> None:
+    """Задача 5 (таблица 21): роли и admin при первом старте.
+
+    MySQL не настроена — сообщение в журнале, приложение работает
+    (NFR-03); при появлении сервера admin создаётся при перезапуске.
+    """
+    try:
+        authenticator = Authenticator(ensure_settings(),
+                                      connect=_mysql_connect_factory())
+        info = authenticator.ensure_roles_and_admin()
+        logger.info("Первый старт: роли (%d), пользователей — %d",
+                    info["roles"], info["users"])
+    except AuthUnavailableError as exc:
+        logger.warning("Роли/admin не созданы (MySQL недоступна): %s", exc)
+
+
+def _retention_daemon() -> None:
+    """Задача 3 (таблица 21): retention-очистка раз в сутки.
+
+    Первый прогон — сразу при старте (недоочищенное за время простоя),
+    далее каждые 24 ч. MySQL недоступна — попытка повторится через
+    сутки, ошибки не прерывают приложение (NFR-03).
+    """
+    day_s = 24 * 3600
+    while True:
+        s = ensure_settings()
+        days = config_loader.get_int(s, "cleanup_retention_days", 90)
+        if days > 0:
+            try:
+                my = db.MySQL(s)
+                try:
+                    my.connect()
+                    report = db.cleanup_expired(my, days)
+                    if not report.get("error"):
+                        local = get_local_db()
+                        if local is not None:
+                            local.add_event(
+                                "INFO", "db",
+                                f"Retention-очистка: удалено строк — "
+                                f"{report['deleted']}")
+                finally:
+                    my.close()
+            except db.MySQLUnavailableError as exc:
+                logger.warning("Retention-очистка пропущена: %s", exc)
+        time.sleep(day_s)
 
 
 def _scheduler_autostart(sch: scheduler.Scheduler) -> None:
@@ -356,6 +423,133 @@ app = FastAPI(
 )
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
 app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static")
+
+
+# --- Авторизация (этап 7, задачи 4–5, таблица 21) ---------------------------
+
+_auth: Optional[Authenticator] = None
+_auth_error: str = ""
+_auth_lock = threading.Lock()
+
+SESSION_COOKIE = "vch325_session"
+
+
+def get_auth() -> Optional[Authenticator]:
+    """Аутентификатор — один на процесс; MySQL — на время операции."""
+    global _auth, _auth_error
+    if _auth is not None:
+        return _auth
+    if _auth_error:
+        return None
+    with _auth_lock:
+        if _auth is not None:
+            return _auth
+        if _auth_error:
+            return None
+        _auth = Authenticator(ensure_settings(),
+                              connect=_mysql_connect_factory())
+        return _auth
+
+
+def _current_user(request: Request) -> Optional[Dict[str, object]]:
+    """Пользователь cookie-сессии или None (панель доступна и так)."""
+    auth = get_auth()
+    if auth is None:
+        return None
+    return auth.session(request.cookies.get(SESSION_COOKIE))
+
+
+def _require_role(request: Request, *roles: str) -> Dict[str, object]:
+    """Только указанные роли; иначе 401/403 (механизм этапа 8)."""
+    auth = get_auth()
+    if auth is None:
+        raise HTTPException(503, "авторизация недоступна — смотрите журнал")
+    user = auth.session(request.cookies.get(SESSION_COOKIE))
+    if user is None:
+        raise HTTPException(401, "требуется вход (POST /api/login)")
+    if roles and user.get("role") not in roles:
+        raise HTTPException(403, "недостаточно прав: " + ", ".join(roles))
+    return user
+
+
+@app.post("/api/login")
+async def api_login(request: Request):
+    """Вход: {login, password} → HttpOnly-cookie на auth_session_hours.
+
+    Ошибки: 401 — неверная пара, 429 — лимит попыток, 503 — MySQL
+    недоступна (измерения не затрагиваются, NFR-03).
+    """
+    auth = get_auth()
+    if auth is None:
+        raise HTTPException(503, "авторизация недоступна")
+    try:
+        body = await request.json()
+    except Exception:                              # noqa: BLE001
+        raise HTTPException(422, "тело запроса — JSON с login и password")
+    login_name = str(body.get("login", "")).strip()
+    password = str(body.get("password", ""))
+    if not login_name or not password:
+        raise HTTPException(422, "укажите login и password")
+    try:
+        data = auth.login(login_name, password)
+    except TooManyAttemptsError as exc:
+        raise HTTPException(429, str(exc))
+    except AuthError as exc:
+        raise HTTPException(401, str(exc))
+    except AuthUnavailableError as exc:
+        raise HTTPException(503, str(exc))
+    response = JSONResponse({"ok": True, **{k: data[k] for k in
+                                            ("login", "full_name", "role",
+                                             "expires_s")}})
+    response.set_cookie(
+        SESSION_COOKIE, data["session_id"],
+        max_age=data["expires_s"], httponly=True, samesite="lax")
+    return response
+
+
+@app.post("/api/logout")
+def api_logout(request: Request):
+    """Выход: сессия удаляется, cookie сбрасывается."""
+    auth = get_auth()
+    if auth is not None:
+        auth.logout(request.cookies.get(SESSION_COOKIE))
+    response = JSONResponse({"ok": True})
+    response.delete_cookie(SESSION_COOKIE)
+    return response
+
+
+@app.get("/api/me")
+def api_me(request: Request):
+    """Текущий пользователь cookie-сессии (None — не входил)."""
+    user = _current_user(request)
+    if user is None:
+        return {"authenticated": False}
+    return {"authenticated": True,
+            "login": user["login"], "full_name": user["full_name"],
+            "role": user["role"]}
+
+
+@app.post("/api/db/cleanup")
+def api_db_cleanup(request: Request):
+    """Retention-очистка (Администратор, задача 3): удаление строк
+    старше cleanup_retention_days из vch325_spectrum_full/samples."""
+    user = _require_role(request, ensure_settings().get(
+        "auth_admin_role", "Администратор"))
+    s = ensure_settings()
+    days = config_loader.get_int(s, "cleanup_retention_days", 90)
+    try:
+        my = db.MySQL(s)
+        try:
+            my.connect()
+            report = db.cleanup_expired(my, days)
+        finally:
+            my.close()
+    except db.MySQLUnavailableError as exc:
+        raise HTTPException(503, str(exc))
+    logger.info("Очистка запущена %s: %s", user["login"], report)
+    return report
+
+
 
 
 @app.get("/healthz")

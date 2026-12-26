@@ -17,7 +17,8 @@
     <table class="state">
       <tr><th>Веб-сервер</th><td class="ok">работает</td></tr>
       <tr><th>MySQL</th><td id="mysql-cell" class="{{ 'ok' if db_ok else 'err' }}">{{ db_message | default('проверка подключения — этап 1, задача 4') }}</td></tr>
-      <tr><th>Фоновые потоки</th><td>{% if no_background %}выключены (--no-background){% else %}захват скринов (этап 4), мониторинг папки (этап 5), планировщик режимов (этап 6){% endif %}</td></tr>
+      <tr><th>Фоновые потоки</th><td>{% if no_background %}выключены (--no-background){% else %}захват скринов (этап 4), мониторинг папки (этап 5), планировщик режимов (этап 6), retention-очистка (этап 7){% endif %}</td></tr>
+      <tr><th>Вход (авторизация)</th><td id="auth-cell" class="state-pending">опрос…</td></tr>
     </table>
   </section>
 
@@ -308,6 +309,24 @@ async function refreshScheduler() {
 }
 refreshScheduler();
 setInterval(refreshScheduler, 2000);
+</script>
+<script>
+async function refreshAuth() {
+  try {
+    const data = await (await fetch("/api/me")).json();
+    const cell = document.getElementById("auth-cell");
+    if (data.authenticated) {
+      cell.textContent = "выполнен: " + data.login +
+        " (" + data.role + ")";
+      cell.className = "ok";
+    } else {
+      cell.textContent = "не выполнен (вход — POST /api/login)";
+      cell.className = "warn";
+    }
+  } catch (e) { /* обновимся на следующем такте */ }
+}
+refreshAuth();
+setInterval(refreshAuth, 10000);
 
 </script>
 </body>

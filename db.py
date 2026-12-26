@@ -261,3 +261,51 @@ def sync_from_sqlite(local: local_db.LocalDB, my: MySQL,
     logger.info("Перезапись SQLite → MySQL (%s): %d строк",
                 report["mode"], total)
     return report
+
+
+# --- Retention-очистка (задача 3, таблица 21) --------------------------------
+
+# Таблицы с колонкой ts и периодом хранения (полные кривые и сырые
+# отсчёты — раздел 7: «удаляются автоматически по истечении
+# cleanup_retention_days»; keypoints, события и метаданные — навсегда)
+RETENTION_TABLES = ("vch325_spectrum_full", "vch325_samples")
+
+
+def cleanup_expired(my: MySQL, retention_days: int) -> Dict[str, object]:
+    """Удаляет строки старше retention_days; возвращает отчёт.
+
+    Полные кривые спектра и сырые отсчёты — объёмные таблицы (7 364
+    точки на кривую), они живут cleanup_retention_days (по умолчанию
+    90 дней); keypoints, события и метаданные сессий хранятся постоянно.
+    Вызывается кнопкой «Запустить очистку» (Администратор, этап 8) и
+    по расписанию из webapp (задача 3: ежедневно в 03:00).
+    """
+    from datetime import datetime, timedelta
+    if retention_days <= 0:
+        return {"error": None, "deleted": 0, "tables": {},
+                "reason": "очистка выключена (cleanup_retention_days<=0)"}
+    cutoff = datetime.now() - timedelta(days=retention_days)
+    report: Dict[str, object] = {"error": None, "deleted": 0, "tables": {}}
+    cursor = my._conn.cursor()
+    try:
+        for table in RETENTION_TABLES:
+            cursor.execute(f"DELETE FROM `{table}` WHERE ts < %s",
+                           (cutoff.strftime("%Y-%m-%d %H:%M:%S"),))
+            deleted = cursor.rowcount if cursor.rowcount and \
+                cursor.rowcount > 0 else 0
+            report["tables"][table] = deleted       # type: ignore
+            report["deleted"] = int(report["deleted"]) + deleted  # type: ignore
+        my._conn.commit()
+    except Exception as exc:                         # noqa: BLE001
+        try:
+            my._conn.rollback()
+        except Exception:
+            pass
+        report["error"] = f"очистка не выполнена: {exc}"
+        logger.error("%s", report["error"])
+    finally:
+        cursor.close()
+    if not report["error"]:
+        logger.info("Retention-очистка (%d дней): удалено строк — %d",
+                    retention_days, int(report["deleted"]))
+    return report
