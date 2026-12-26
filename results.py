@@ -35,9 +35,7 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
-from typing import Dict, List, Optional, Tuple
-
-import config_loader
+from typing import List, Optional, Tuple
 
 logger = logging.getLogger("vch325.results")
 
