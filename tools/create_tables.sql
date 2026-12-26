@@ -110,6 +110,46 @@ CREATE TABLE IF NOT EXISTS vch325_files (
     KEY idx_files_name (name)
 ) ENGINE=InnoDB DEFAULT CHARSET=cp1251;
 
+-- Таблицы результатов измерения (план v1.2): СКДО по фильтрам,
+-- фазовые шумы на отстройках, полные данные — переносятся из резерва
+-- SQLite перезаписью db_sync.py / POST /api/db/sync (INSERT IGNORE).
+CREATE TABLE IF NOT EXISTS vch325_skdo_results (
+    id           BIGINT AUTO_INCREMENT PRIMARY KEY,
+    session_id   BIGINT NULL,
+    ts           DATETIME NOT NULL,
+    filter       VARCHAR(8) NOT NULL,      -- ch0 | ch1 | cross
+    tau_s        DOUBLE NOT NULL,          -- окно осреднения: 1 | 10 | 100 с
+    value        DOUBLE NOT NULL,
+    sqlite_rowid BIGINT NULL,
+    UNIQUE KEY uq_sqlite_rowid (sqlite_rowid),
+    KEY idx_skdo_results_session (session_id, filter, tau_s)
+) ENGINE=InnoDB DEFAULT CHARSET=cp1251;
+
+CREATE TABLE IF NOT EXISTS vch325_fsh_results (
+    id           BIGINT AUTO_INCREMENT PRIMARY KEY,
+    session_id   BIGINT NULL,
+    ts           DATETIME NOT NULL,
+    curve        VARCHAR(16) NOT NULL,      -- REF1-DUT | REF2-DUT | DUT
+    offset_hz    DOUBLE NOT NULL,           -- 1 … 100000 Гц
+    level_db     DOUBLE NOT NULL,
+    sqlite_rowid BIGINT NULL,
+    UNIQUE KEY uq_sqlite_rowid (sqlite_rowid),
+    KEY idx_fsh_results_session (session_id, curve, offset_hz)
+) ENGINE=InnoDB DEFAULT CHARSET=cp1251;
+
+CREATE TABLE IF NOT EXISTS vch325_measurements (
+    id           BIGINT AUTO_INCREMENT PRIMARY KEY,
+    session_id   BIGINT NULL,
+    ts           DATETIME NOT NULL,
+    kind         VARCHAR(16) NOT NULL,     -- spectrum | sample | skdo
+    label        VARCHAR(16) NOT NULL,     -- кривая/канал/кросс-пара
+    x            DOUBLE NOT NULL,           -- частота Гц | индекс | окно с
+    y            DOUBLE NOT NULL,           -- дБ/Гц | значение | отклонение
+    sqlite_rowid BIGINT NULL,
+    UNIQUE KEY uq_sqlite_rowid (sqlite_rowid),
+    KEY idx_measurements_session (session_id, kind, label)
+) ENGINE=InnoDB DEFAULT CHARSET=cp1251;
+
 -- Учётные записи и роли — как в TCH2200 (авторизация, этап 7, задачи 4–5).
 CREATE TABLE IF NOT EXISTS пользователи (
     ID       INT AUTO_INCREMENT PRIMARY KEY,

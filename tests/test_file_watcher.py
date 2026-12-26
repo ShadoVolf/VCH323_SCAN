@@ -95,7 +95,7 @@ def test_maturation_latency_within_5s(tmp_path):
 # --- Разбор и запись (задача 3) ------------------------------------------------
 
 def test_csv_written_as_keypoints(tmp_path):
-    """CSV: 3 кривые × 7 частот — vch325_spectrum_keypoints (21 строка)."""
+    """CSV: keypoints 21 строка + ФШ 18 + полные данные (v1.2)."""
     local = _open_db(tmp_path)
     watcher = _watcher(tmp_path, local)
     watcher.data_dir.mkdir(parents=True)
@@ -103,9 +103,12 @@ def test_csv_written_as_keypoints(tmp_path):
     fixture_files.make_spectrum_csv(csv)
     result = watcher.process(csv)
     assert result["status"] == "ok"
-    assert result["rows"] == 21
     assert local.count("vch325_spectrum_keypoints") == 21
     assert local.count("vch325_spectrum_full") == 0     # по умолчанию выкл.
+    # v1.2 — таблицы результатов: ФШ 3 кривые × 6 отстроек, полная
+    # таблица: 3 кривые × 7 364 точки спектра
+    assert local.count("vch325_fsh_results") == 18
+    assert local.count("vch325_measurements") == 3 * 7364
     with local._conn() as conn:
         row = conn.execute("SELECT curve, f_hz, level_db FROM "
                            "vch325_spectrum_keypoints LIMIT 1").fetchone()

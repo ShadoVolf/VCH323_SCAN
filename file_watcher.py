@@ -32,6 +32,7 @@ from typing import Dict, List, Optional
 import config_loader
 import local_db
 import parsers
+import results
 
 logger = logging.getLogger("vch325.file_watcher")
 
@@ -115,6 +116,10 @@ class FileWatcher:
         self._done_keys: set = set()
         self.processed: List[Dict[str, object]] = []
         self.errors = 0
+        # кэши для таблиц результатов (v1.2): последние отсчёты каналов
+        # (СКДО/кросс-СКДО) и последний спектр (ФШ/полные данные)
+        self._channel_cache: Dict[str, List[float]] = {}
+        self._spectrum_cache = None
 
     # --- Наблюдение (задача 1) ------------------------------------------------
 
@@ -191,8 +196,41 @@ class FileWatcher:
     def _ts(self) -> str:
         return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
+    # --- Таблицы результатов измерения (v1.2) -------------------------------
+
+    def _store_results_ch(self, kind: str, session_id, ts: str) -> int:
+        """СКДО одного канала 1/10/100 с — vch325_skdo_results.
+
+        Каналы-фильтры: ch0, ch1; кросс-пара — когда оба канала уже
+        обработаны (_store_results_cross)."""
+        rows = results.skdo_result_rows(session_id, self._channel_cache.get("ch0", []),
+                                        self._channel_cache.get("ch1", []))
+        keep = [r for r in rows if r[2] == kind or r[2] == "cross"]
+        return self._write_rows("vch325_skdo_results", keep)
+
+    def _store_results_cross(self, session_id, ts: str) -> int:
+        """Кросс-СКДО и полные данные по обоим каналам (v1.2).
+
+        Вызывается по спектру CSV: к этому моменту каналы ch0/ch1
+        обычно уже обработаны (порядок файлов ПО: каналы, затем CSV).
+        Полная таблица vch325_measurements — спектр, отсчёты и СКДО
+        по всем окнам 1–1024 с."""
+        ch0 = self._channel_cache.get("ch0", [])
+        ch1 = self._channel_cache.get("ch1", [])
+        if not (ch0 or ch1):
+            return 0
+        rows = results.measurement_rows(session_id, ch0, ch1,
+                                        spectrum=self._spectrum_cache)
+        return self._write_rows("vch325_measurements", rows)
+
     def _handle(self, kind: str, path: Path) -> tuple:
-        """Разбор одного файла; возвращает (rows_written, warnings)."""
+        """Разбор одного файла; возвращает (rows_written, warnings).
+
+        Этапы 5 и v1.2: таблицы переноса (skdo_points, keypoints,
+        full/samples по ключам) + таблицы результатов измерения
+        (results.py): СКДО 1/10/100 с по фильтрам, ФШ на отстройках
+        1…100 000 Гц, полные данные измерения — всегда.
+        """
         session_id = self._session_provider()
         ts = self._ts()
         data = PARSERS[kind](path)
@@ -206,6 +244,9 @@ class FileWatcher:
                          for tau, sigma in zip(taus, skdo)
                          if sigma is not None]
             rows += self._write_rows("vch325_skdo_points", skdo_rows)
+            # таблица результатов: СКДО 1/10/100 с по фильтрам (v1.2)
+            self._channel_cache[kind] = values
+            rows += self._store_results_ch(kind, session_id, ts)
             if config_loader.get_bool(self.settings, "samples_to_db", False):
                 samples = [(session_id, kind, i, v)
                            for i, v in enumerate(values)]
@@ -215,6 +256,13 @@ class FileWatcher:
                       for curve, f_hz, level in data.keypoints()
                       if level is not None]
             rows += self._write_rows("vch325_spectrum_keypoints", points)
+            # таблицы результатов: ФШ на отстройках + полная кривая (v1.2)
+            fsh = results.fsh_result_rows(session_id, data)
+            rows += self._write_rows("vch325_fsh_results", fsh)
+            meas = results.measurement_rows(session_id, [], [], spectrum=data)
+            rows += self._write_rows("vch325_measurements", meas)
+            self._spectrum_cache = data
+            self._store_results_cross(session_id, ts)
             if config_loader.get_bool(self.settings, "full_spectra_to_db",
                                       False) and data.grid:
                 full = [(session_id, ts, curve, f, v)

@@ -60,6 +60,13 @@ TABLE_COLUMNS: Dict[str, Tuple[str, ...]] = {
         ("session_id", "channel", "idx", "value"),
     "vch325_files":
         ("session_id", "name", "kind", "size", "mtime", "processed_at"),
+    # Таблицы результатов измерения (план v1.2): срезы и полные данные
+    "vch325_skdo_results":
+        ("session_id", "ts", "filter", "tau_s", "value"),
+    "vch325_fsh_results":
+        ("session_id", "ts", "curve", "offset_hz", "level_db"),
+    "vch325_measurements":
+        ("session_id", "ts", "kind", "label", "x", "y"),
 }
 
 # Порядок переноса при перезаписи в MySQL: сессии раньше всего, что бы
@@ -73,6 +80,9 @@ SYNC_TABLES: Tuple[str, ...] = (
     "vch325_skdo_points",
     "vch325_samples",
     "vch325_files",
+    "vch325_skdo_results",
+    "vch325_fsh_results",
+    "vch325_measurements",
 )
 
 _SCHEMA = """
@@ -148,6 +158,37 @@ CREATE TABLE IF NOT EXISTS vch325_sync_state (
     table_name        TEXT PRIMARY KEY,
     last_synced_rowid INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS vch325_skdo_results (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id  INTEGER,
+    ts          TEXT NOT NULL,
+    filter      TEXT NOT NULL,
+    tau_s       REAL NOT NULL,
+    value       REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_skdo_results_session
+    ON vch325_skdo_results(session_id, filter, tau_s);
+CREATE TABLE IF NOT EXISTS vch325_fsh_results (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id  INTEGER,
+    ts          TEXT NOT NULL,
+    curve       TEXT NOT NULL,
+    offset_hz   REAL NOT NULL,
+    level_db    REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_fsh_results_session
+    ON vch325_fsh_results(session_id, curve, offset_hz);
+CREATE TABLE IF NOT EXISTS vch325_measurements (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id  INTEGER,
+    ts          TEXT NOT NULL,
+    kind        TEXT NOT NULL,
+    label       TEXT NOT NULL,
+    x           REAL NOT NULL,
+    y           REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_measurements_session
+    ON vch325_measurements(session_id, kind, label);
 """
 
 

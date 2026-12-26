@@ -93,7 +93,7 @@ def test_schema_statements_from_tools_file():
     assert len(stmts) >= 12
     assert "CREATE DATABASE" in stmts[0].upper()
     assert any(s.upper().startswith("USE") for s in stmts)
-    assert sum("sqlite_rowid" in s for s in stmts) == 8  # 8 таблиц данных
+    assert sum("sqlite_rowid" in s for s in stmts) == 11  # 11 таблиц данных (v1.2: + skdo_results, fsh_results, measurements)
     assert any("пользователи" in s for s in stmts)
 
 
