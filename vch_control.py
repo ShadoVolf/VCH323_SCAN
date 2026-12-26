@@ -19,7 +19,7 @@ import re
 import sys
 import threading
 import time
-from typing import Callable, Dict, List, Optional
+from typing import Dict, List, Optional
 
 import config_loader
 
