@@ -85,3 +85,38 @@ def test_spectrum_not_a_spectrum_is_error(tmp_path):
     assert data.curves == {}
     assert data.errors
     assert "*Spec" in data.errors[0]
+
+
+# --- Контрольные точки на семи стандартных частотах (FR-08, слияние) -------
+
+def test_spectrum_keypoint_nearest_freq(spectrum_file):
+    """keypoint(): ближайшая частота сетки, значение кривой на ней."""
+    data = parsers.parse_spectrum_csv(spectrum_file)
+    value = data.keypoint("DUT", 100.0)
+    assert value is not None
+    # ближайшая к 100 Гц частота сетки из эталона: 99.4375 Гц (7364 точки)
+    import math
+    nearest = min(data.grid, key=lambda f: abs(f - 100.0))
+    idx = data.grid.index(nearest)
+    assert value == data.curves["DUT"][idx]
+    assert abs(nearest - 100.0) < 1.0
+
+
+def test_spectrum_keypoints_all_curves(spectrum_file):
+    """keypoints(): 3 кривые × 7 частот, уровни определены."""
+    data = parsers.parse_spectrum_csv(spectrum_file)
+    points = data.keypoints()
+    assert len(points) == 3 * len(parsers.STANDARD_FREQS_HZ) == 21
+    curves = {p[0] for p in points}
+    assert curves == {"REF1-DUT", "REF2-DUT", "DUT"}
+    assert all(p[2] is not None for p in points)
+    freqs = {p[1] for p in points}
+    assert freqs == set(parsers.STANDARD_FREQS_HZ)
+
+
+def test_spectrum_keypoint_missing_curve(spectrum_file):
+    """Нет такой кривой или нет сетки — None, не исключение."""
+    data = parsers.parse_spectrum_csv(spectrum_file)
+    assert data.keypoint("нет-кривой", 100.0) is None
+    empty = parsers.SpectrumData(path="x", grid=None, curves={})
+    assert empty.keypoint("DUT", 100.0) is None

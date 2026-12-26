@@ -30,11 +30,15 @@ CSV_F_MAX = 99937.5
 DAT_RECORDS = 8404                       # 8404 × 12 = 100 848 байт (А.3)
 
 INF_RECORD_SIZE = 346
-_INF_OFF_START = 0      # 26 байт: «dd.mm.yyyy HH:MM:SS»
-_INF_OFF_DUT = 26       # 128 байт: подпись исследуемого входа
-_INF_OFF_REF = 154      # 128 байт: подпись опорного входа
-_INF_OFF_END = 282      # 26 байт: дата-время окончания
-_INF_OFF_INTS = 308     # 2 × int32: байтовые границы в .dat
+_INF_MARKER_HEADER = 0x55555551   # «QUUU» — запись-заголовок файла
+_INF_MARKER_SESSION = 0x55555550  # «PUUU» — запись сессии
+_INF_OFF_START = 4      # 26 байт: «dd.mm.yyyy HH:MM:SS» + пробелы
+_INF_OFF_DAT_START = 36  # int32: байтовая граница НАЧАЛА данных в .dat
+_INF_OFF_DAT_END = 50   # int32: байтовая граница конца данных сессии в .dat
+_INF_OFF_DUT = 54       # 128 байт: подпись исследуемого входа
+_INF_OFF_REF = 182      # 128 байт: подпись опорного входа
+_INF_OFF_END = 310      # 26 байт: дата-время окончания + пробелы
+_INF_OFF_TAIL = 342     # 4 байта: маркер конца записи 0xAAAAAAA0
 INF_DUT_LABEL = "DUT~10MHz"
 INF_REF_LABEL = "Ref1~9.99894MHz"
 
@@ -116,12 +120,20 @@ def make_spectrum_csv(path) -> Path:
 def make_dat(path, seed: int = 7) -> Path:
     """Двоичный файл отсчётов: 8404 записи int32+float64 = 100 848 байт.
 
-    Запись 0 — (0; 83.6844) — совпадает с первой строкой ch0.txt (А.3).
+    Раскладка — по подлинному файлу (верифицировано): запись 0 —
+    (0; 83.68307599079772) — точное значение подлинного файла;
+    индекс сбрасывается в 0 на записи 8399 — граница сессий
+    (сессия 1 — записи 0–8398, сессия 2 — 8399–8403); первая запись
+    сессии 2 — (0; 83.68442600559513) — как в подлинном файле.
     """
     rng = random.Random(seed)
     blob = bytearray()
-    blob += struct.pack("<id", 0, 83.6844)
-    for index in range(1, DAT_RECORDS):
+    blob += struct.pack("<id", 0, 83.68307599079772)
+    for index in range(1, 8399):
+        value = round(rng.uniform(-200, 200), 4)
+        blob += struct.pack("<id", index, value)
+    blob += struct.pack("<id", 0, 83.68442600559513)   # сессия 2
+    for index in range(1, 5):
         value = round(rng.uniform(-200, 200), 4)
         blob += struct.pack("<id", index, value)
     path = Path(path)
@@ -130,31 +142,50 @@ def make_dat(path, seed: int = 7) -> Path:
     return path
 
 
-def _inf_record(start: str, end: str, dut: str, ref: str,
-                ints: tuple[int, int]) -> bytes:
+def _inf_record(marker: int, start: str, end: str, dut: str, ref: str,
+                dat_start: int, dat_end: int, flags: bytes = b"\x00" * 10) -> bytes:
+    """Запись .inf по подлинной раскладке: текстовые поля дополняются
+    пробелами (0x20) до ширины поля, флаги 40–49 — как в подлинном файле."""
     rec = bytearray(INF_RECORD_SIZE)
-    rec[_INF_OFF_START:_INF_OFF_START + 26] = start.encode("ascii").ljust(26, b"\x00")
-    rec[_INF_OFF_DUT:_INF_OFF_DUT + 128] = dut.encode("ascii").ljust(128, b"\x00")
-    rec[_INF_OFF_REF:_INF_OFF_REF + 128] = ref.encode("ascii").ljust(128, b"\x00")
-    rec[_INF_OFF_END:_INF_OFF_END + 26] = end.encode("ascii").ljust(26, b"\x00")
-    struct.pack_into("<2i", rec, _INF_OFF_INTS, ints[0], ints[1])
+
+    def put(off: int, width: int, text: str) -> None:
+        rec[off:off + width] = text.encode("ascii").ljust(width, b" ")
+
+    struct.pack_into("<I", rec, 0, marker)
+    put(_INF_OFF_START, 32, start)             # [4:36], текст + пробелы
+    struct.pack_into("<i", rec, _INF_OFF_DAT_START, dat_start)   # [36:40]
+    rec[40:50] = flags                        # малые флаги (не расшифованы)
+    struct.pack_into("<i", rec, _INF_OFF_DAT_END, dat_end)       # [50:54]
+    put(_INF_OFF_DUT, 128, dut)               # [54:182]
+    put(_INF_OFF_REF, 128, ref)               # [182:310]
+    put(_INF_OFF_END, 32, end)                # [310:342]
+    struct.pack_into("<I", rec, _INF_OFF_TAIL, 0xAAAAAAA0)
     return bytes(rec)
 
 
 def make_inf(path) -> Path:
     """Индексный файл: 3 записи по 346 байт = 1038 байт (А.4).
 
-    Запись 1 — заголовок файла (дата 00:00:00, А.5.3), записи 2–3 —
-    сессии 25.12.2026 с int32-полями 100 788 и 100 848 (байтовые границы
-    в .dat, А.3): сессия 1 — записи 0–8398, сессия 2 — записи 8399–8403.
+    Раскладка и значения — по подлинному файлу (верифицировано при
+    слиянии веток): запись 1 — заголовок (маркер 0x55555551, дата
+    00:00:00 — А.5.3, дата окончания — момент старта сессии 1);
+    записи 2–3 — сессии 25.12.2026 (маркер 0x55555550) с int32-
+    границами данных в .dat: сессия 1 — [0, 100 788) = записи
+    0–8398, сессия 2 — [100 788, 100 848) = записи 8399–8403.
     """
     blob = bytearray()
-    blob += _inf_record("25.12.2026 00:00:00", "", INF_DUT_LABEL,
-                        INF_REF_LABEL, (0, 0))
-    blob += _inf_record("25.12.2026 16:42:10", "25.12.2026 19:05:44",
-                        INF_DUT_LABEL, INF_REF_LABEL, (0, 100788))
-    blob += _inf_record("25.12.2026 19:05:54", "25.12.2026 19:06:26",
-                        INF_DUT_LABEL, INF_REF_LABEL, (100788, 100848))
+    blob += _inf_record(0x55555551, "25.12.2026 00:00:00",
+                        "25.12.2026 16:42:10",
+                        INF_DUT_LABEL, INF_REF_LABEL, 0, 0,
+                        b"\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00")
+    blob += _inf_record(0x55555550, "25.12.2026 16:42:10",
+                        "25.12.2026 19:05:44",
+                        INF_DUT_LABEL, INF_REF_LABEL, 0, 100788,
+                        b"\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00")
+    blob += _inf_record(0x55555550, "25.12.2026 19:05:54",
+                        "25.12.2026 19:06:26",
+                        INF_DUT_LABEL, INF_REF_LABEL, 100788, 100848,
+                        b"\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00")
     path = Path(path)
     path.write_bytes(bytes(blob))
     assert len(blob) == 3 * INF_RECORD_SIZE
