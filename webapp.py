@@ -561,7 +561,6 @@ def api_db_cleanup(request: Request):
 
 
 
-
 @app.get("/healthz")
 def healthz():
     """Живость процесса — для мониторинга и автозапуска (раздел 8 плана)."""
@@ -1091,7 +1090,7 @@ def api_plot_readouts():
 
 @app.get("/sessions/{session_id}/plot/{kind}")
 def api_session_plot(session_id: int, kind: str):
-    """PNG графика сессии: spectrum | skdo | readouts (задача 4).""
+    """PNG графика сессии: spectrum | skdo | readouts (задача 4)."""
     local = get_local_db()
     if local is None or local.get_session(session_id) is None:
         raise HTTPException(404, "сессия не найдена")
