@@ -4,15 +4,12 @@
 метаданные сессий), журнал vch325_files без дублей, архив и устойчивость
 к частичной записи — на временных каталогах без Windows.
 """
-import struct
-import threading
 import time
 from pathlib import Path
 
 import local_db
 import file_watcher
 import fixture_files
-import parsers
 
 
 def _watcher(tmp_path: Path, local: local_db.LocalDB, **over) -> file_watcher.FileWatcher:
