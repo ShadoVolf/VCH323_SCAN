@@ -90,7 +90,7 @@ class Authenticator:
     """Вход по таблице «пользователи» MySQL (задача 4, таблица 21).
 
     Один Authenticator на процесс; connect — функция, возвращающая
-    готовое db.MySQL (в webapp подключение создаётся на время входа,
+    готовый db.MySQL (в webapp подключение создаётся на время входа,
     поэтому клики и записи независимы). В тестах таблицы подменяются
     словарём — SQLite-проверки не нужны, вся логика одинакова.
     """
@@ -196,8 +196,7 @@ class Authenticator:
             self._register_failure(login_name, now)
             raise AuthError("неверный логин или пароль")
         self._clear_attempts(login_name)
-        user_id, _stored, role_id, full_name = (
-            int(row[0]), row[1], int(row[2]), row[3])
+        user_id, role_id, full_name = int(row[0]), int(row[2]), row[3]
         role_name = self._role_name(conn_role=role_id)
         session_id = secrets.token_hex(16)
         hours = config_loader.get_float(

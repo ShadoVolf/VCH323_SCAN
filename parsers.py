@@ -302,15 +302,15 @@ def parse_spectrum_csv(path) -> SpectrumData:
             warnings.append(f"строка {lineno}: пустое имя строки")
             continue
         values: List[float] = []
-        for field in fields[1:]:
-            field = field.strip()
-            if not field:
+        for part in fields[1:]:
+            part = part.strip()
+            if not part:
                 continue                      # пустое поле в конце — А.5.2
             try:
-                values.append(float(field))
+                values.append(float(part))
             except ValueError:
                 warnings.append(f"строка {lineno} ({name}): значение "
-                                f"не распознано: {field[:24]!r}")
+                                f"не распознано: {part[:24]!r}")
         if name in rows:
             warnings.append(f"строка {lineno}: повтор имени строки {name}")
         rows[name] = values

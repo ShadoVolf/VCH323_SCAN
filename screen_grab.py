@@ -122,7 +122,7 @@ class ScreenGrab:
         session_id = self._session_provider()
         with self._capture_lock:
             try:
-                saved = self._ensure_capture()(str(out))
+                self._ensure_capture()(str(out))
             except ScreenGrabError:
                 raise
             except Exception as exc:                     # noqa: BLE001
