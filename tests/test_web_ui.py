@@ -5,7 +5,6 @@
 графиков (этап 9). Все проверки — на локальном резерве SQLite с
 подменёнными настройками (конвенция conftest.client).
 """
-import os
 import sys
 from pathlib import Path
 
@@ -14,7 +13,6 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import local_db                                              # noqa: E402
-import results                                               # noqa: E402
 
 
 @pytest.fixture()
