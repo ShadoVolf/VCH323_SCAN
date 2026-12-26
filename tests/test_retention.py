@@ -7,8 +7,6 @@
 """
 from datetime import datetime, timedelta
 
-import pytest
-
 import db
 
 
