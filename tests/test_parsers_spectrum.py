@@ -95,7 +95,6 @@ def test_spectrum_keypoint_nearest_freq(spectrum_file):
     value = data.keypoint("DUT", 100.0)
     assert value is not None
     # ближайшая к 100 Гц частота сетки из эталона: 99.4375 Гц (7364 точки)
-    import math
     nearest = min(data.grid, key=lambda f: abs(f - 100.0))
     idx = data.grid.index(nearest)
     assert value == data.curves["DUT"][idx]
