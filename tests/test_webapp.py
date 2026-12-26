@@ -187,3 +187,104 @@ def test_panel_has_vch_card(client):
     response = client.get("/")
     assert "Прибор / ПО VCH325" in response.text
     assert "Автоматизация окна" in response.text
+
+
+# --- Захват скринов (этап 4, таблица 18) -------------------------------------
+
+def test_api_screenshots_state_without_grab(client, monkeypatch):
+    """GET /api/screenshots без захвата: состояние disabled + пустой список."""
+    import webapp
+    monkeypatch.setattr(webapp, "get_screen_grab", lambda: None)
+    data = client.get("/api/screenshots").json()
+    assert data["state"]["enabled"] is False
+    assert data["shots"] == []
+
+
+def test_api_screenshot_now_with_fake_grab(client, monkeypatch, tmp_path):
+    """Задача 4: кнопка «Снять скрин сейчас» — снимок вне таймера."""
+    import webapp
+
+    class FakeGrab:
+        def __init__(self):
+            self.captured = 0
+
+        def capture_once(self):
+            self.captured += 1
+            return {"path": "2026-12-26/vch325_test.png",
+                    "url": "/screens/2026-12-26/vch325_test.png",
+                    "session_id": None, "ts": "2026-12-26 12:00:00",
+                    "size": 100, "captured": self.captured}
+
+    fake = FakeGrab()
+    monkeypatch.setattr(webapp, "get_screen_grab", lambda: fake)
+    resp = client.post("/api/screenshots/now")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["path"] == "2026-12-26/vch325_test.png"
+    assert fake.captured == 1
+
+
+def test_api_screenshot_now_grab_error_is_502(client, monkeypatch):
+    """Ошибка захвата (окно недоступно) — 502 с текстом, не падение."""
+    import screen_grab
+    import webapp
+
+    class BrokenGrab:
+        def capture_once(self):
+            raise screen_grab.ScreenGrabError("окно ПО VCH325 не найдено")
+
+    monkeypatch.setattr(webapp, "get_screen_grab",
+                        lambda: BrokenGrab())
+    resp = client.post("/api/screenshots/now")
+    assert resp.status_code == 502
+    assert "окно" in resp.json()["detail"]
+
+
+def test_live_page_renders_placeholder(client):
+    """Критерий этапа 4: /live отвечает 200 и объясняет, если скринов нет."""
+    resp = client.get("/live")
+    assert resp.status_code == 200
+    assert "Скринов ещё нет" in resp.text
+
+
+def test_live_page_shows_last_shot(client, monkeypatch, tmp_path):
+    """Критерий этапа 4: последний скрин виден на /live."""
+    import local_db
+    import webapp
+
+    s = dict(webapp.settings)
+    s["sqlite_path"] = str(tmp_path / "local.db")
+    local = local_db.open_local_db(s)
+    local.add_screenshot(7, "window", "2026-12-26/vch325_live.png")
+    monkeypatch.setattr(webapp, "_local_db", local)
+    resp = client.get("/live")
+    assert resp.status_code == 200
+    assert "/screens/2026-12-26/vch325_live.png" in resp.text
+    local.close()
+
+
+def test_serve_screenshot_file(client, monkeypatch, tmp_path):
+    """Раздача PNG: файл из screens_dir; вне каталога — 404."""
+    from pathlib import Path
+    import webapp
+
+    shots = tmp_path / "shots"
+    shots.mkdir()
+    png = shots / "2026-12-26"
+    png.mkdir()
+    (png / "vch325_x.png").write_bytes(b"\x89PNG fake")
+    monkeypatch.setattr(webapp, "settings", {**webapp.settings,
+                                             "screens_dir": str(shots)})
+    resp = client.get("/screens/2026-12-26/vch325_x.png")
+    assert resp.status_code == 200
+    assert resp.content == b"\x89PNG fake"
+    assert client.get("/screens/../../etc/passwd").status_code == 404
+    assert client.get("/screens/nope.png").status_code == 404
+
+
+def test_panel_has_screenshot_card(client):
+    """Карточка скринов и кнопка на панели (задача 4)."""
+    resp = client.get("/")
+    assert "Скрины окна ПО VCH325" in resp.text
+    assert "Снять скрин сейчас" in resp.text
+    assert "/live" in resp.text

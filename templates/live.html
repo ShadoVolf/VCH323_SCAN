@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+{% if last %}<meta http-equiv="refresh" content="10">{% endif %}
+<title>{{ app_name }} — живой скрин окна ПО VCH325</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <div class="brand">{{ app_name }} <span class="version">v{{ version }}</span></div>
+  <div class="subtitle">Живой скрин окна штатной программы — обновление каждые 10 с</div>
+</header>
+<main>
+  <section class="card">
+    <h2>Последний скрин</h2>
+    {% if last %}
+    <p class="note">Время: {{ last.ts }}{% if last.session_id %} · сессия {{ last.session_id }}{% endif %}
+      · файл <code>{{ last.path }}</code></p>
+    <img id="live-shot" src="/screens/{{ last.path }}" alt="Скрин окна ПО VCH325">
+    {% else %}
+    <p class="note">Скринов ещё нет: измерение не запущено или окно ПО VCH325
+      недоступно. Нажмите «Снять скрин сейчас» на
+      <a href="/">панели управления</a> — снимок появится здесь.</p>
+    {% endif %}
+    <p><a href="/">← Панель управления</a></p>
+  </section>
+</main>
+</body>
+</html>

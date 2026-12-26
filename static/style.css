@@ -45,3 +45,13 @@ button:hover:not(:disabled) { background: #283593; }
 button:disabled { opacity: .5; cursor: default; }
 button.warn { background: #fff; color: #b26a00; border-color: #b26a00; }
 button.warn:hover:not(:disabled) { background: #fff3e0; }
+
+/* Скрины окна ПО VCH325 (этап 4) */
+.btn-link {
+  display: inline-block; padding: 8px 14px; border: 1px solid var(--brand);
+  border-radius: 6px; color: var(--brand); text-decoration: none;
+}
+.btn-link:hover { background: #eef; }
+img#live-shot, #live-shot {
+  max-width: 100%; border: 1px solid #ccc; border-radius: 6px;
+}

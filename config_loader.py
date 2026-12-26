@@ -58,6 +58,7 @@ _DEFAULTS: List[Tuple[str, str, Optional[str]]] = [
     ("default_pause_s", "0", None),
     ("snapshot_interval_s", "600", "фиксация результатов в непрерывном режиме"),
     ("screenshot_interval_s", "60", None),
+    ("screenshot_ocr", "0", "OCR таблицы значений со скринов (по умолчанию выключено; значения — из CSV)"),
     # Запись в базу данных
     ("full_spectra_to_db", "0", "полные кривые спектра (7 364 точки) в БД"),
     ("samples_to_db", "0", "сырые отсчёты каналов в БД"),

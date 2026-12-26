@@ -17,16 +17,18 @@ import logging
 import logging.handlers
 import sys
 import threading
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Dict, Optional
 
 import config_loader
 import db
 import local_db
+import screen_grab
 import vch_control
 
 APP_NAME = "VCH325-WEB"
-APP_VERSION = "0.4.0"
+APP_VERSION = "0.5.0"
 
 BASE_DIR = Path(__file__).resolve().parent
 
@@ -162,13 +164,81 @@ def get_vch_control() -> Optional[vch_control.VchControl]:
 # --- Веб-приложение (этап 1, задача 3) --------------------------------------
 
 from fastapi import FastAPI, HTTPException, Request  # noqa: E402
+from fastapi.responses import FileResponse  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 from fastapi.templating import Jinja2Templates  # noqa: E402
+
+
+def _vch_capture(out_path: str) -> str:
+    """Захват окна штатной программы через общий контроллер этапа 3.
+
+    Один экземпляр VchControl на процесс: снимки и клики сериализуются
+    его блокировкой (раздел 4.4). Автоматизация недоступна — понятная
+    ошибка для таймера и кнопки (NFR-03).
+    """
+    control = get_vch_control()
+    if control is None:
+        raise screen_grab.ScreenGrabError(
+            _vch_error or "автоматизация окна ПО VCH325 недоступна")
+    return control.capture_window_png(out_path)
+
+
+# --- Захват скринов (этап 4) -----------------------------------------------
+
+_screen_grab: Optional[screen_grab.ScreenGrab] = None
+_screen_grab_error: str = ""
+_screen_grab_lock = threading.Lock()
+
+
+def get_screen_grab() -> Optional[screen_grab.ScreenGrab]:
+    """Периодический захват окна ПО VCH325 — один на процесс.
+
+    Захват подменяем (capture_fn уже привязан к контроллеру этапа 3),
+    учёт — в локальный резерв; привязка к активной сессии — поставщик
+
+    session_provider, подключается планировщиком на этапе 6.
+    """
+    global _screen_grab, _screen_grab_error
+    if _screen_grab is not None:
+        return _screen_grab
+    if _screen_grab_error:
+        return None
+    with _screen_grab_lock:
+        if _screen_grab is not None:
+            return _screen_grab
+        if _screen_grab_error:
+            return None
+        try:
+            _screen_grab = screen_grab.ScreenGrab(
+                ensure_settings(),
+                capture_fn=_vch_capture,
+                local=get_local_db(),
+                session_provider=lambda: None)   # этап 6: активная сессия
+        except Exception as exc:                 # noqa: BLE001
+            _screen_grab_error = str(exc)
+            logger.warning("Захват скринов недоступен: %s", _screen_grab_error)
+            return None
+        return _screen_grab
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Запуск и остановка фоновых потоков (этап 4: захват скринов)."""
+    grab = None
+    if not no_background_mode:
+        grab = get_screen_grab()
+        if grab is not None:
+            grab.start()
+    yield
+    if grab is not None:
+        grab.stop()
+
 
 app = FastAPI(
     title=APP_NAME,
     version=APP_VERSION,
     description="Управление измерениями компаратора-анализатора фазового VCH-325",
+    lifespan=lifespan,
 )
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
 app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static")
@@ -345,6 +415,70 @@ def api_vch_status():
     data = {"available": True}
     data.update(state.as_dict())
     return data
+
+
+# --- Захват скринов (этап 4, таблица 18) ------------------------------------
+
+@app.get("/api/screenshots")
+def api_screenshots():
+    """Состояние захвата и последние скрины (панель, /live)."""
+    grab = get_screen_grab()
+    local = get_local_db()
+    shots = local.recent_screenshots(20) if local is not None else []
+    state = {
+        "enabled": bool(grab and grab.interval_s > 0),
+        "interval_s": grab.interval_s if grab else 0,
+        "running": grab.running if grab else False,
+        "captured": grab.captured if grab else 0,
+        "failed": grab.failed if grab else 0,
+        "last": grab.last if grab else None,
+    }
+    return {"state": state, "shots": shots}
+
+
+@app.post("/api/screenshots/now")
+def api_screenshot_now():
+    """Кнопка «Снять скрин сейчас» (задача 4): снимок вне таймера.
+
+    Ошибка захвата (окно недоступно) — 502 с текстом для оператора;
+    измерение при этом не затрагивается.
+    """
+    grab = get_screen_grab()
+    if grab is None:
+        raise HTTPException(status_code=503,
+                            detail="Захват скринов недоступен "
+                                   "(автоматизация окна не инициализирована)")
+    try:
+        return grab.capture_once()
+    except screen_grab.ScreenGrabError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.get("/live")
+def live(request: Request):
+    """Живой скрин: последний снимок окна ПО VCH325 (критерий этапа 4)."""
+    local = get_local_db()
+    shots = local.recent_screenshots(1) if local is not None else []
+    grab = get_screen_grab()
+    last = shots[0] if shots else (dict(grab.last) if grab and grab.last
+                                    else None)
+    return templates.TemplateResponse(request, "live.html", {
+        "app_name": APP_NAME,
+        "version": APP_VERSION,
+        "last": last,
+    })
+
+
+@app.get("/screens/{rel_path:path}")
+def serve_screenshot(rel_path: str):
+    """Раздача PNG из screens_dir (критерий этапа 4: скрин виден в /live)."""
+    s = ensure_settings()
+    root = Path(config_loader.resolve_path(
+        s.get("screens_dir", r".\screens"))).resolve()
+    target = (root / rel_path).resolve()
+    if root not in target.parents or not target.is_file():
+        raise HTTPException(status_code=404, detail="Скрин не найден")
+    return FileResponse(str(target), media_type="image/png")
 
 
 # --- Запуск -----------------------------------------------------------------

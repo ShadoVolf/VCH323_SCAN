@@ -366,6 +366,18 @@ class LocalDB:
                 "ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
         return [dict(row) for row in rows]
 
+    def recent_screenshots(self, limit: int = 20) -> List[Dict[str, object]]:
+        """Последние скрины/графики (панель и /live — этап 4).
+
+        Порядок — новые первыми; session_id может быть NULL, если
+        активная сессия не указана (до этапа 6).
+        """
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT ts, kind, session_id, path FROM vch325_screenshots "
+                "ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+        return [dict(row) for row in rows]
+
 
 def open_local_db(settings: Dict[str, str],
                   base_dir: Optional[str] = None) -> Optional[LocalDB]:

@@ -17,7 +17,7 @@
     <table class="state">
       <tr><th>Веб-сервер</th><td class="ok">работает</td></tr>
       <tr><th>MySQL</th><td id="mysql-cell" class="{{ 'ok' if db_ok else 'err' }}">{{ db_message | default('проверка подключения — этап 1, задача 4') }}</td></tr>
-      <tr><th>Фоновые потоки</th><td>{% if no_background %}выключены (--no-background){% else %}каркас — подключаются на этапах 4–6{% endif %}</td></tr>
+      <tr><th>Фоновые потоки</th><td>{% if no_background %}выключены (--no-background){% else %}захват скринов (этап 4); мониторинг папки и планировщик — этапы 5–6{% endif %}</td></tr>
     </table>
   </section>
 
@@ -29,6 +29,22 @@
     </table>
     <p class="note">Управление окном штатной программы — этап 3 плана;
     кнопки «Старт»/«Стоп» и выбор режима — этапы 6 и 8.</p>
+  </section>
+
+  <section class="card" id="card-shots">
+    <h2>Скрины окна ПО VCH325</h2>
+    <table class="state">
+      <tr><th>Захват по таймеру</th><td id="shots-enabled" class="state-pending">опрос…</td></tr>
+      <tr><th>Интервал (screenshot_interval_s)</th><td id="shots-interval">—</td></tr>
+      <tr><th>Снято / ошибок</th><td id="shots-count">—</td></tr>
+      <tr><th>Последний скрин</th><td id="shots-last">—</td></tr>
+    </table>
+    <div class="buttons">
+      <button id="btn-shot" onclick="captureNow()">Снять скрин сейчас</button>
+      <a class="btn-link" href="/live" target="_blank">Живой скрин (/live)</a>
+    </div>
+    <div id="shot-state" class="sync-state">Скрины сохраняются в screens/ по датам и
+    учитываются в таблице vch325_screenshots (этап 4 плана).</div>
   </section>
 
   <section class="card" id="card-sqlite">
@@ -159,6 +175,55 @@ async function refreshVchStatus() {
 }
 refreshVchStatus();
 setInterval(refreshVchStatus, 5000);
+</script>
+<script>
+async function refreshShots() {
+  try {
+    const data = await (await fetch("/api/screenshots")).json();
+    const st = data.state;
+    const en = document.getElementById("shots-enabled");
+    if (!st.enabled) {
+      en.textContent = "выключен (screenshot_interval_s=0)";
+      en.className = "warn";
+    } else {
+      en.textContent = st.running ? "работает" : "остановлен";
+      en.className = st.running ? "ok" : "err";
+    }
+    document.getElementById("shots-interval").textContent = st.interval_s;
+    document.getElementById("shots-count").textContent =
+      fmtInt(st.captured) + " / " + fmtInt(st.failed);
+    const lastCell = document.getElementById("shots-last");
+    const last = st.last || (data.shots.length ? data.shots[0] : null);
+    if (last) {
+      lastCell.innerHTML = "<a href=\"/screens/" + encodeURI(last.path) +
+        "\" target=\"_blank\">" + last.ts + "</a>";
+    } else { lastCell.textContent = "—"; }
+  } catch (e) { /* сервер перезапускается */ }
+}
+
+async function captureNow() {
+  const btn = document.getElementById("btn-shot");
+  const out = document.getElementById("shot-state");
+  btn.disabled = true;
+  try {
+    const resp = await fetch("/api/screenshots/now", {method: "POST"});
+    const body = await resp.json();
+    if (resp.ok) {
+      out.textContent = "Скрин снят: " + body.ts + " — " + body.path;
+      out.className = "sync-state ok";
+    } else {
+      out.textContent = "Не снят: " + (body.detail || resp.status);
+      out.className = "sync-state err";
+    }
+  } catch (e) {
+    out.textContent = "Сервер недоступен.";
+    out.className = "sync-state err";
+  }
+  btn.disabled = false;
+  refreshShots();
+}
+refreshShots();
+setInterval(refreshShots, 5000);
 </script>
 </body>
 </html>
