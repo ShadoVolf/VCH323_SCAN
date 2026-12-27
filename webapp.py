@@ -425,7 +425,7 @@ def _first_start_auth() -> None:
         logger.info("Первый старт: роли (%d), пользователей — %d",
                     info["roles"], info["users"])
     except AuthUnavailableError as exc:
-        logger.warning("Роли/admin не созданы (MySQL недоступна): %s", exc)
+        logger.warning("Роли/admin не созданы: %s", exc)
 
 
 def _retention_daemon() -> None:
@@ -433,7 +433,8 @@ def _retention_daemon() -> None:
 
     Первый прогон — сразу при старте (недоочищенное за время простоя),
     далее каждые 24 ч. MySQL недоступна — попытка повторится через
-    сутки, ошибки не прерывают приложение (NFR-03).
+    сутки, ошибки не прерывают приложение (NFR-03): поток цикла
+    переживает любой отказ (в том числе запись события в резерв).
     """
     day_s = 24 * 3600
     while True:
@@ -445,16 +446,20 @@ def _retention_daemon() -> None:
                 try:
                     my.connect()
                     report = db.cleanup_expired(my, days)
-                    if not report.get("error"):
-                        local = get_local_db()
-                        if local is not None:
+                finally:
+                    my.close()
+                if not report.get("error"):
+                    local = get_local_db()
+                    if local is not None:
+                        try:
                             local.add_event(
                                 "INFO", "db",
                                 f"Retention-очистка: удалено строк — "
                                 f"{report['deleted']}")
-                finally:
-                    my.close()
-            except db.MySQLUnavailableError as exc:
+                        except local_db.LocalDBError as exc:
+                            logger.error("Событие не записано в резерв: %s",
+                                         exc)
+            except Exception as exc:                     # noqa: BLE001
                 logger.warning("Retention-очистка пропущена: %s", exc)
         time.sleep(day_s)
 
@@ -1526,6 +1531,56 @@ def _channel_values(path: Optional[Path]) -> List[float]:
 
 # --- Запуск -----------------------------------------------------------------
 
+# Порт веб-интерфейса по умолчанию — 18000. Прежний 8000 в Windows часто
+# попадает в зарезервированные ОС диапазоны (Hyper-V/WSL): bind падает с
+# Errno 10048 (WSAEADDRINUSE) даже когда netstat не показывает слушателя.
+# Диапазоны можно проверить: netsh interface ipv4 show excludedportrange
+# protocol=tcp — старое значение 8000 мигрирует на 18000 (см. _resolve_web_port).
+DEFAULT_WEB_PORT = 18000
+LEGACY_WEB_PORT = "8000"
+
+
+def _resolve_web_port(cli_port: Optional[int], s: Dict[str, str]) -> int:
+    """Порт веб-интерфейса: --port переопределяет settings.cfg.
+
+    settings.cfg, созданный прежней версией с web_port=8000 (старое
+    умолчание), переписывается на 18000 при запуске без --port: порт
+    8000 в Windows часто занят или зарезервирован (Hyper-V/WSL) без
+    слушателя. Явный --port 8000 по-прежнему возможен.
+    """
+    if cli_port is not None:
+        return cli_port
+    raw = str(s.get("web_port", "")).strip()
+    if raw == LEGACY_WEB_PORT:
+        path = settings_path or (BASE_DIR / "settings.cfg")
+        try:
+            config_loader.save_settings(
+                str(path), {"web_port": str(DEFAULT_WEB_PORT)})
+            s["web_port"] = str(DEFAULT_WEB_PORT)
+            logger.warning(
+                "web_port=8000 (старый порт по умолчанию) заменён на %d "
+                "в settings.cfg: в Windows порт 8000 часто занят или "
+                "зарезервирован (Hyper-V/WSL) без слушателя",
+                DEFAULT_WEB_PORT)
+        except Exception as exc:                     # noqa: BLE001
+            logger.warning("web_port=8000: settings.cfg не переписан (%s) "
+                           "— в этом запуске порт %d", exc, DEFAULT_WEB_PORT)
+        return DEFAULT_WEB_PORT
+    return config_loader.get_int(s, "web_port", DEFAULT_WEB_PORT)
+
+
+def _port_available(host: str, port: int) -> bool:
+    """Проверка привязки порта до старта uvicorn: занятый порт —
+    понятное сообщение вместо стека bind-исключения (Errno 10048)."""
+    import socket
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.bind((host, port))
+        return True
+    except OSError:
+        return False
+
+
 def _build_parser() -> argparse.ArgumentParser:
     """Аргументы командной строки (задача 5)."""
     parser = argparse.ArgumentParser(
@@ -1562,8 +1617,17 @@ def main(argv=None) -> int:
         logger.error("Веб-интерфейс выключен (web_enabled=0) — выход")
         return 1
     host = args.host or s.get("web_host", "0.0.0.0")
-    port = args.port or config_loader.get_int(s, "web_port", 8000)
+    port = _resolve_web_port(args.port, s)
     logger.info("Веб-интерфейс: http://%s:%d", host, port)
+    if not _port_available(host, port):
+        logger.error(
+            "Порт %d занят или зарезервирован ОС (bind не удался). "
+            "Проверьте: netstat -ano | findstr :%d и "
+            "netsh interface ipv4 show excludedportrange protocol=tcp "
+            "(Windows резервирует диапазоны портов для Hyper-V/WSL "
+            "даже без слушателя). Смените web_port в settings.cfg "
+            "или укажите --port.", port, port)
+        return 2
     import uvicorn
     uvicorn.run(app, host=host, port=port, log_level="warning")
     return 0

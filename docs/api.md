@@ -1,12 +1,12 @@
 # REST API VCH325-WEB
 
-Базовый адрес: `http://<станция>:8000`. Формат — JSON; ошибки —
+Базовый адрес: `http://<станция>:18000`. Формат — JSON; ошибки —
 HTTP-коды 4xx/5xx с понятным `detail` на русском.
 
 ## Проверка живости
 
 ```bash
-curl http://localhost:8000/healthz
+curl http://localhost:18000/healthz
 # {"ok": true, "app": "VCH325-WEB", "version": "1.0.0"}
 ```
 
@@ -15,7 +15,7 @@ curl http://localhost:8000/healthz
 ### Запуск замера
 
 ```bash
-curl -X POST http://localhost:8000/api/scheduler/start \
+curl -X POST http://localhost:18000/api/scheduler/start \
   -H "Content-Type: application/json" \
   -d '{"mode": "cycle", "measure_s": 600, "pause_s": 60, "cycles": 10}'
 ```
@@ -30,7 +30,7 @@ curl -X POST http://localhost:8000/api/scheduler/start \
 ### Остановка
 
 ```bash
-curl -X POST http://localhost:8000/api/scheduler/stop
+curl -X POST http://localhost:18000/api/scheduler/stop
 ```
 
 Работает в любом режиме и любой фазе; `409` — замер не активен.
@@ -38,7 +38,7 @@ curl -X POST http://localhost:8000/api/scheduler/stop
 ### Состояние планировщика
 
 ```bash
-curl http://localhost:8000/api/scheduler/status
+curl http://localhost:18000/api/scheduler/status
 # {"available": true, "active": true, "mode": "cycle", "phase": "measure",
 #  "measure_s": 600, "pause_s": 60, "cycles": 10, "cycle_count": 3,
 #  "remain_s": 214, "session_id": 17}
@@ -47,10 +47,10 @@ curl http://localhost:8000/api/scheduler/status
 ## Состояние прибора и скрины
 
 ```bash
-curl http://localhost:8000/api/vch/status        # окно, идёт измерение
-curl -X POST http://localhost:8000/api/screenshots/now   # скрин сейчас
-curl http://localhost:8000/api/screenshots      # последние PNG
-curl http://localhost:8000/api/screenshots/last # метаданные + признак блоба
+curl http://localhost:18000/api/vch/status        # окно, идёт измерение
+curl -X POST http://localhost:18000/api/screenshots/now   # скрин сейчас
+curl http://localhost:18000/api/screenshots      # последние PNG
+curl http://localhost:18000/api/screenshots/last # метаданные + признак блоба
 ```
 
 Последний скрин — PNG-байты: `GET /api/screenshots/last/image` — из
@@ -58,7 +58,7 @@ curl http://localhost:8000/api/screenshots/last # метаданные + при�
 файл `screens/` (используется панелью и `/live`):
 
 ```bash
-curl http://localhost:8000/api/screenshots/last/image --output last.png
+curl http://localhost:18000/api/screenshots/last/image --output last.png
 ```
 
 Скрины пишутся в MySQL блобами при каждом снимке (таблица создаётся при
@@ -67,7 +67,7 @@ curl http://localhost:8000/api/screenshots/last/image --output last.png
 ## Срезы данных измерения (каждые N минут)
 
 ```bash
-curl http://localhost:8000/api/measurements
+curl http://localhost:18000/api/measurements
 # {"state": {"enabled": true, "interval_s": 300, "running": true,
 #  "written": 12, "in_db": 12, "failed": 0, "txt_dir": "C:\\VCH325\\TXT"},
 #  "last": {"ts": "2026-12-27 10:05:00", "ch0_last": -150.1,
@@ -83,7 +83,7 @@ MySQL — при доступности (таблица создаётся пр�
 ## Настройки БД и расположения файлов (страница /settings)
 
 ```bash
-curl http://localhost:8000/api/settings
+curl http://localhost:18000/api/settings
 # {"db": {"host": "...", "port": "3306", "password_set": true,
 #  "ok": true, "message": "подключение установлено"},
 #  "paths": {"data_dir": "C:\\VCH325\\Data", "dat_dir": "C:\\VCH325\\DAT",
@@ -96,7 +96,7 @@ curl http://localhost:8000/api/settings
 фоновые потоки пересоздаются, активное измерение не прерывается):
 
 ```bash
-curl -X POST http://localhost:8000/api/settings \
+curl -X POST http://localhost:18000/api/settings \
   -H "Content-Type: application/json" \
   -d '{"host": "db.example", "port": "3306", "user": "vch",
        "password": "...", "database": "vch325",
@@ -113,8 +113,8 @@ curl -X POST http://localhost:8000/api/settings \
 ## Сессии и результаты (этап 8)
 
 ```bash
-curl "http://localhost:8000/api/sessions?from=2026-12-01&to=2026-12-26&page=1"
-curl http://localhost:8000/api/sessions/17/values
+curl "http://localhost:18000/api/sessions?from=2026-12-01&to=2026-12-26&page=1"
+curl http://localhost:18000/api/sessions/17/values
 # {"skdo": [{"filter": "ch0", "tau_s": 1, "value": 1.2e-11}, ...],
 #  "fsh": [{"curve": "DUT", "offset_hz": 100, "level_db": -140.5}, ...],
 #  "measurements": [...], "screenshots": [...]}
@@ -127,20 +127,20 @@ PNG-графики сессии: `GET /sessions/{id}/plot/{spectrum|skdo|readout
 ## База данных
 
 ```bash
-curl http://localhost:8000/api/db/status          # MySQL и SQLite
-curl -X POST http://localhost:8000/api/db/sync \
+curl http://localhost:18000/api/db/status          # MySQL и SQLite
+curl -X POST http://localhost:18000/api/db/sync \
   -H "Content-Type: application/json" -d '{"full": false}'   # перезапись
-curl -X POST http://localhost:8000/api/db/cleanup  # Администратор: retention
+curl -X POST http://localhost:18000/api/db/cleanup  # Администратор: retention
 ```
 
 ## Авторизация (этап 7)
 
 ```bash
-curl -X POST http://localhost:8000/api/login \
+curl -X POST http://localhost:18000/api/login \
   -H "Content-Type: application/json" \
   -d '{"login": "admin", "password": "..."}' -c cookies.txt
-curl http://localhost:8000/api/me -b cookies.txt
-curl -X POST http://localhost:8000/api/logout -b cookies.txt
+curl http://localhost:18000/api/me -b cookies.txt
+curl -X POST http://localhost:18000/api/logout -b cookies.txt
 ```
 
 Cookie `vch325_session` — HttpOnly, 12 ч. Ошибки: `401` — неверная пара,
@@ -149,7 +149,7 @@ Cookie `vch325_session` — HttpOnly, 12 ч. Ошибки: `401` — невер�
 ## Мониторинг папки данных
 
 ```bash
-curl http://localhost:8000/api/files
+curl http://localhost:18000/api/files
 # {"state": {"running": true, "data_dir": "C:\\VCH325\\Data",
 #  "dirs": [{"label": "dat", "path": "C:\\VCH325\\DAT"},
 #           {"label": "txt", "path": "C:\\VCH325\\TXT"}], ...},

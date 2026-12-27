@@ -19,7 +19,7 @@
 4. Откройте `settings.cfg`, заполните раздел «Подключение к MySQL»
    (`host`, `user`, `password`) и `data_dir` — путь к папке данных ПО
    VCH325. Перезапустите exe.
-5. Откройте `http://<адрес-станции>:8000` с любого компьютера LAN —
+5. Откройте `http://<адрес-станции>:18000` с любого компьютера LAN —
    панель управления. Вход: `admin` / пароль из
    `auth_default_admin_password` (смените при первом входе).
 
@@ -34,7 +34,7 @@ cd VCH323_SCAN
 python -m venv venv
 venv\Scripts\activate              # Linux: source venv/bin/activate
 pip install -r requirements.txt
-python webapp.py                   # http://localhost:8000
+python webapp.py                   # http://localhost:18000
 ```
 
 `pywinauto` ставится только под Windows; на Linux приложение стартует,

@@ -99,7 +99,7 @@ python -m pytest tests/ -q                  # одна команда; MySQL и 
 ## Быстрый старт (текущий каркас — этап 1)
 
 ```bash
-python webapp.py                # http://localhost:8000 — панель, /healthz — живость
+python webapp.py                # http://localhost:18000 — панель, /healthz — живость — панель, /healthz — живость
 ```
 
 При первом запуске рядом с `webapp.py` создаётся `settings.cfg` со всеми

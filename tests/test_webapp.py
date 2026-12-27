@@ -349,3 +349,43 @@ def test_session_spectrum_plot_robust_to_truncated_curves(client, tmp_path,
         assert resp.content[:8] == b"\x89PNG\r\n\x1a\n"
     finally:
         local.close()
+
+
+# --- Порт веб-интерфейса (18000, миграция 8000) -------------------------------
+
+def test_resolve_web_port_cli_overrides_settings():
+    """--port переопределяет settings.cfg (включая старое значение 8000)."""
+    import webapp
+    s = {"web_port": "8000"}
+    assert webapp._resolve_web_port(8123, s) == 8123
+
+
+def test_resolve_web_port_migrates_legacy_8000(tmp_path, monkeypatch):
+    """web_port=8000 (старое умолчание) переписывается на 18000 в файле."""
+    import webapp
+    cfg = tmp_path / "settings.cfg"
+    cfg.write_text("web_port=8000\n", encoding="utf-8")
+    monkeypatch.setattr(webapp, "settings_path", cfg)
+    s = {"web_port": "8000"}
+    assert webapp._resolve_web_port(None, s) == 18000
+    assert s["web_port"] == "18000"
+    assert "web_port=18000" in cfg.read_text(encoding="utf-8")
+
+
+def test_resolve_web_port_keeps_explicit_value():
+    """Явно заданный порт (не 8000) и пустое значение — без миграции."""
+    import webapp
+    assert webapp._resolve_web_port(None, {"web_port": "8080"}) == 8080
+    assert webapp._resolve_web_port(None, {}) == 18000   # умолчание
+
+
+def test_port_available_detects_busy_port():
+    """Занятый порт недоступен для привязки, освобождённый — доступен."""
+    import socket
+    import webapp
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as busy:
+        busy.bind(("127.0.0.1", 0))
+        busy.listen(1)
+        port = busy.getsockname()[1]
+        assert webapp._port_available("127.0.0.1", port) is False
+    assert webapp._port_available("127.0.0.1", port) is True

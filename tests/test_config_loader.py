@@ -81,7 +81,7 @@ def test_complete_file_not_rewritten(tmp_path):
     cfg = config_loader.load_settings(str(path))
     assert path.read_text(encoding="utf-8") == before
     assert path.stat().st_mtime_ns == mtime
-    assert cfg["web_port"] == "8000"
+    assert cfg["web_port"] == "18000"  # прежний 8000 в Windows часто занят/резерв
 
 
 def test_broken_lines_do_not_crash(tmp_path):

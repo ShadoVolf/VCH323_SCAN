@@ -7,7 +7,8 @@
 
 | Симптом | Причина и действие |
 |---|---|
-| exe не запускается, окно мелькает | Запустить из `cmd`: текст ошибки в консоли. Частые: занят порт 8000 (`netstat -ano | findstr :8000`) — сменить `web_port`; антивирус заблокировал самораспаковку — исключение для папки (см. [deployment.md](deployment.md)) |
+| exe не запускается, окно мелькает | Запустить из `cmd`: текст ошибки в консоли. Частые: порт занят или зарезервирован ОС — `[Errno 10048] ... bind on address ('0.0.0.0', …)`: смените `web_port` (по умолчанию 18000; порт 8000 в Windows часто попадает в зарезервированные диапазоны Hyper-V/WSL — `netsh interface ipv4 show excludedportrange protocol=tcp`, `netstat -ano | findstr :<порт>`); антивирус заблокировал самораспаковку — исключение для папки (см. [deployment.md](deployment.md)) |
+| «Порт … занят или зарезервирован ОС» в журнале старта | Порт недоступен для привязки: прошлый процесс приложения ещё жив (закройте его) либо порт в зарезервированном диапазоне Windows. Проверьте `netstat -ano | findstr :<порт>` и `netsh interface ipv4 show excludedportrange protocol=tcp`; смените `web_port` в `settings.cfg` или укажите `--port` |
 | «Веб-интерфейс выключен (web_enabled=0)» | Установить `web_enabled=1`, перезапустить |
 | Второй экземпляр не стартует | Так и задумано: один процесс на станцию (блокировка файла резерва SQLite). Закройте первый |
 
@@ -49,8 +50,8 @@
 ## Диагностика одной строкой
 
 ```bash
-curl -s http://localhost:8000/healthz          # жив?
-curl -s http://localhost:8000/api/db/status    # базы
+curl -s http://localhost:18000/healthz          # жив?
+curl -s http://localhost:18000/api/db/status    # базы
 tail -n 50 logs/vch325-web.log                 # журнал
 python -m pytest tests/ -q                     # среда цела? (из исходников)
 ```
