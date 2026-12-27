@@ -63,7 +63,6 @@ def test_panel_shows_no_background_mode(client, monkeypatch):
     assert "no-background" in response.text
 
 
-
 def test_local_reserve_started_and_events_logged(client):
     """Задача 7.6 (план v1.1): резерв инициализируется, события дублируются."""
     import webapp
@@ -150,7 +149,6 @@ def test_api_db_sync_flow(client, monkeypatch):
 
 def test_api_db_sync_conflict(client, monkeypatch):
     """Повторная команда во время переноса возвращает 409."""
-    import threading
     import webapp
     monkeypatch.setattr(webapp, "_sync_running", True)
     resp = client.post("/api/db/sync", json={"full": False})
@@ -265,7 +263,6 @@ def test_live_page_shows_last_shot(client, monkeypatch, tmp_path):
 
 def test_serve_screenshot_file(client, monkeypatch, tmp_path):
     """Раздача PNG: файл из screens_dir; вне каталога — 404."""
-    from pathlib import Path
     import webapp
 
     shots = tmp_path / "shots"
