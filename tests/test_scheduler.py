@@ -313,7 +313,6 @@ def test_local_db_failure_does_not_break_scheduler(tmp_path):
     sch.command_start("single", measure_s=1)
     assert wait_for(lambda: not sch.command_status()["active"])
     assert clicks.starts >= 1 and clicks.stops >= 1
-    local = None
 
 
 def test_scheduler_stop_closes_active_session(tmp_path):
@@ -376,7 +375,6 @@ def test_autostart_disabled_by_default(tmp_path):
     """scheduler_autostart=0 (умолчание): ничего не запускается само."""
     sch, clicks, local = make_scheduler(tmp_path)
     import webapp
-    monkey = None
     saved = webapp._scheduler
     webapp._scheduler = sch
     try:
