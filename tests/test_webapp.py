@@ -323,3 +323,29 @@ def test_panel_has_data_monitoring_card(client):
     resp = client.get("/")
     assert "Мониторинг папки данных" in resp.text
     assert "Дозревание" in resp.text
+
+
+def test_session_spectrum_plot_robust_to_truncated_curves(client, tmp_path,
+                                                          monkeypatch):
+    """График спектра сессии: сетка из x кривой, кривые обрезаны до общей
+    длины (выборка LIMIT 20000 может обрывать последнюю кривую)."""
+    import local_db
+    import webapp
+
+    s = dict(webapp.settings)
+    s["sqlite_path"] = str(tmp_path / "local.db")
+    local = local_db.open_local_db(s)
+    session_id = local.add_session("single", 60, 0)
+    rows = []
+    for label in ("DUT", "REF1-DUT", "REF2-DUT"):
+        for i in range(5 if label != "REF2-DUT" else 3):   # обрезанная кривая
+            rows.append((session_id, "2026-12-27 10:00:00", "spectrum",
+                         label, float(i + 1), -90.0 - i))
+    local.insert_many("vch325_measurements", rows)
+    monkeypatch.setattr(webapp, "_local_db", local)
+    try:
+        resp = client.get(f"/sessions/{session_id}/plot/spectrum")
+        assert resp.status_code == 200
+        assert resp.content[:8] == b"\x89PNG\r\n\x1a\n"
+    finally:
+        local.close()

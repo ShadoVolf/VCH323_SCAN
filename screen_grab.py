@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Callable, Dict, Optional
 
 import config_loader
+import db
 import local_db
 
 logger = logging.getLogger("vch325.screen_grab")
@@ -112,9 +113,12 @@ class ScreenGrab:
     def capture_once(self) -> Dict[str, object]:
         """Один снимок: захват, файл и учёт; вызывается таймером и кнопкой.
 
-        Возвращает {path, url, session_id, ts, size}. Ошибки захвата —
+        Возвращает {path, url, session_id, ts, size, in_db}. Ошибки захвата —
         ScreenGrabError (таймер журналирует и продолжает, кнопка
-        показывает оператору).
+        показывает оператору). PNG всегда сохраняется локально в screens_dir;
+        при доступной MySQL блоб дополнительно пишется в таблицу
+        vch325_screenshot_blobs (создаётся при отсутствии), иначе — только
+        локально (NFR-03: захват не прерывается).
         """
         now = datetime.now()
         ts = now.strftime("%Y-%m-%d %H:%M:%S")
@@ -133,13 +137,37 @@ class ScreenGrab:
             size = out.stat().st_size
         except OSError:
             size = None
+        in_db = self._store_blob(session_id, ts, rel_path, out)
         self.last = {"path": rel_path, "url": f"/screens/{rel_path}",
                      "session_id": session_id, "ts": ts, "size": size,
-                     "captured": self.captured}
+                     "in_db": in_db, "captured": self.captured}
         self._record(session_id, rel_path, ts)
-        logger.info("Скрин №%d: %s (сессия %s)", self.captured, out,
-                    session_id if session_id is not None else "—")
+        logger.info("Скрин №%d: %s (сессия %s)%s", self.captured, out,
+                    session_id if session_id is not None else "—",
+                    " — в MySQL" if in_db else " — локально")
         return self.last
+
+    def _store_blob(self, session_id: Optional[int], ts: str,
+                    rel_path: str, out: Path) -> bool:
+        """PNG-блоб в MySQL при доступности (иначе — локальный файл).
+
+        Отказ БД не роняет захват: PNG уже сохранён локально, ошибка —
+        в журнал (NFR-03); строка учёта в резерве остаётся источником
+        для перезаписи db_sync.
+        """
+        try:
+            png = out.read_bytes()
+        except OSError as exc:
+            logger.warning("PNG не прочитан для записи в MySQL: %s", exc)
+            return False
+        if not png:
+            return False
+        try:
+            return db.store_screenshot_blob(
+                self.settings, session_id, ts, "window", rel_path, png)
+        except Exception as exc:                       # noqa: BLE001
+            logger.warning("Скрин-блоб не записан в MySQL: %s", exc)
+            return False
 
     # --- Таймер (задача 1) ---------------------------------------------------
 

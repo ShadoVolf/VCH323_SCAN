@@ -39,27 +39,47 @@
       <tr><th>Интервал (screenshot_interval_s)</th><td id="shots-interval">—</td></tr>
       <tr><th>Снято / ошибок</th><td id="shots-count">—</td></tr>
       <tr><th>Последний скрин</th><td id="shots-last">—</td></tr>
+      <tr><th>Запись</th><td id="shots-in-db">—</td></tr>
     </table>
+    <div class="shot-preview" id="shot-preview-box" hidden>
+      <img id="shot-img" alt="Последний скрин окна ПО VCH325">
+      <div class="note" id="shot-img-caption"></div>
+    </div>
     <div class="buttons">
       <button id="btn-shot" onclick="captureNow()">Снять скрин сейчас</button>
       <a class="btn-link" href="/live" target="_blank">Живой скрин (/live)</a>
     </div>
-    <div id="shot-state" class="sync-state">Скрины сохраняются в screens/ по датам и
-    учитываются в таблице vch325_screenshots (этап 4 плана).</div>
+    <div id="shot-state" class="sync-state">Скрины сохраняются в screens/ по датам, блобы — в
+    таблицу vch325_screenshot_blobs MySQL при доступности (и локально при её отсутствии).</div>
+  </section>
+
+  <section class="card" id="card-measure">
+    <h2>Данные измерения — срезы каждые N минут</h2>
+    <table class="state">
+      <tr><th>Фиксация по таймеру</th><td id="ms-enabled" class="state-pending">опрос…</td></tr>
+      <tr><th>Интервал (measurement_interval_s)</th><td id="ms-interval">—</td></tr>
+      <tr><th>Папка каналов (txt_dir)</th><td id="ms-dir">—</td></tr>
+      <tr><th>Записано / из них в MySQL</th><td id="ms-count">—</td></tr>
+      <tr><th>Последний срез</th><td id="ms-last">—</td></tr>
+    </table>
+    <p class="note">Срез (последний отсчёт каналов ch0/ch1, среднее последних 100, всего
+    отсчётов + статус окна) пишется в отдельную таблицу vch325_measurement_snapshots:
+    локальный резерв — всегда, MySQL — при доступности, таблица создаётся при отсутствии.</p>
   </section>
 
   <section class="card" id="card-data">
     <h2>Мониторинг папки данных</h2>
     <table class="state">
       <tr><th>Поток мониторинга</th><td id="fw-running" class="state-pending">опрос…</td></tr>
-      <tr><th>Папка (data_dir)</th><td id="fw-dir">—</td></tr>
+      <tr><th>Папки наблюдения</th><td id="fw-dirs">—</td></tr>
       <tr><th>Дозревание (file_stable_s)</th><td id="fw-stable">—</td></tr>
       <tr><th>Обработано / ошибок</th><td id="fw-count">—</td></tr>
       <tr><th>Последние файлы</th><td id="fw-files">—</td></tr>
     </table>
-    <p class="note">Файлы пяти форматов разбираются парсерами этапа 2 после
-    дозревания: keypoints, СКДО и метаданные сессий — в резерв,
-    оригиналы — в архив archive_dir (этап 5 плана).</p>
+    <p class="note">Файлы .dat/.inf/.csv и ch0/ch1.txt лежат в разных директориях
+    (dat_dir и txt_dir; пустые значения — общая data_dir). Разобранные файлы —
+    в архив archive_dir; перед стартом замера переименовываются
+    (rotate_files_on_start). Настроить — <a href="/settings">настройки</a>.</p>
   </section>
 
   <section class="card" id="card-sqlite">
@@ -70,7 +90,8 @@
       <tr><th>Не перенесено в MySQL</th><td id="sqlite-unsynced">—</td></tr>
     </table>
     <p class="note">Резерв дублирует все результаты и события независимо от
-    доступности MySQL (план v1.1). Перезапись — по команде оператора.</p>
+    доступности MySQL (план v1.1). Перезапись — по команде оператора.
+    Параметры подключения — <a href="/settings">настройки БД</a>.</p>
     <div class="buttons">
       <button id="btn-sync" onclick="sync(false)">Перезаписать в MySQL (новое)</button>
       <button id="btn-sync-full" class="warn" onclick="sync(true)">Полная перезапись (--full)</button>
@@ -118,7 +139,8 @@
 </main>
 <footer>
   <a href="/live">Живой обзор</a> · <a href="/sessions">История сессий</a>
-  · <a href="/log">Журнал</a> · <a href="/login">Вход</a><br>
+  · <a href="/log">Журнал</a> · <a href="/settings">Настройки БД и файлов</a>
+  · <a href="/login">Вход</a><br>
   <a href="https://github.com/ShadoVolf/VCH323_SCAN/blob/develop/DEVELOPMENT_PLAN.md">План разработки</a>
   · <a href="https://github.com/ShadoVolf/VCH323_SCAN/blob/develop/docs/sqlite_local_backup.md">Локальный резерв SQLite</a>
 </footer>
@@ -246,6 +268,21 @@ async function refreshShots() {
       lastCell.innerHTML = "<a href=\"/screens/" + encodeURI(last.path) +
         "\" target=\"_blank\">" + last.ts + "</a>";
     } else { lastCell.textContent = "—"; }
+    const inDbCell = document.getElementById("shots-in-db");
+    if (last && last.in_db !== undefined) {
+      inDbCell.textContent = last.in_db
+        ? "MySQL (блоб) + локальный файл" : "локальный файл (MySQL недоступна)";
+      inDbCell.className = last.in_db ? "ok" : "warn";
+    } else { inDbCell.textContent = "—"; }
+    const box = document.getElementById("shot-preview-box");
+    if (last) {
+      box.hidden = false;
+      document.getElementById("shot-img").src =
+        "/api/screenshots/last/image?t=" + Date.now();
+      document.getElementById("shot-img-caption").textContent =
+        "Последний скрин: " + last.ts +
+        (last.session_id ? " · сессия " + last.session_id : "");
+    }
   } catch (e) { /* сервер перезапускается */ }
 }
 
@@ -257,7 +294,8 @@ async function captureNow() {
     const resp = await fetch("/api/screenshots/now", {method: "POST"});
     const body = await resp.json();
     if (resp.ok) {
-      out.textContent = "Скрин снят: " + body.ts + " — " + body.path;
+      out.textContent = "Скрин снят: " + body.ts + " — " + body.path
+        + (body.in_db ? " — записан в MySQL" : " — сохранён локально");
       out.className = "sync-state ok";
     } else {
       out.textContent = "Не снят: " + (body.detail || resp.status);
@@ -281,7 +319,14 @@ async function refreshFiles() {
     const run = document.getElementById("fw-running");
     run.textContent = st.running ? "работает" : "остановлен";
     run.className = st.running ? "ok" : "err";
-    document.getElementById("fw-dir").textContent = st.data_dir || "—";
+    const dirsCell = document.getElementById("fw-dirs");
+    if (st.dirs && st.dirs.length) {
+      dirsCell.innerHTML = st.dirs.map(d =>
+        "<div>" + (d.label === "data" ? "общая" : d.label) + ": <code>" +
+        d.path + "</code></div>").join("");
+    } else {
+      dirsCell.textContent = st.data_dir || "—";
+    }
     document.getElementById("fw-stable").textContent = st.stable_s;
     document.getElementById("fw-count").textContent =
       fmtInt(st.processed) + " / " + fmtInt(st.errors);
@@ -327,6 +372,45 @@ async function refreshScheduler() {
 }
 refreshScheduler();
 setInterval(refreshScheduler, 2000);
+</script>
+<script>
+async function refreshMeasurements() {
+  try {
+    const data = await (await fetch("/api/measurements")).json();
+    const st = data.state;
+    const en = document.getElementById("ms-enabled");
+    if (!st.enabled) {
+      en.textContent = "выключено (measurement_interval_s=0)";
+      en.className = "warn";
+    } else {
+      en.textContent = st.running ? "работает" : "остановлено";
+      en.className = st.running ? "ok" : "err";
+    }
+    document.getElementById("ms-interval").textContent = st.interval_s;
+    document.getElementById("ms-dir").textContent = st.txt_dir || "—";
+    document.getElementById("ms-count").textContent =
+      fmtInt(st.written) + " / " + fmtInt(st.in_db)
+      + (st.failed ? " (ошибок " + fmtInt(st.failed) + ")" : "");
+    const lastCell = document.getElementById("ms-last");
+    const l = data.last;
+    if (l) {
+      const fmt = (v) => (v === null || v === undefined) ? "—" :
+        (typeof v === "number" ? Number(v.toPrecision(9)) : v);
+      lastCell.innerHTML =
+        "<div>" + l.ts + (l.session_id ? " · сессия " + l.session_id : "") + "</div>" +
+        "<div>ch0: последний " + fmt(l.ch0_last) + " · среднее " +
+        fmt(l.ch0_mean) + " · отсчётов " + fmt(l.ch0_count) + "</div>" +
+        "<div>ch1: последний " + fmt(l.ch1_last) + " · среднее " +
+        fmt(l.ch1_mean) + " · отсчётов " + fmt(l.ch1_count) + "</div>" +
+        "<div>окно ПО: " + (l.vch_running === null ? "—" :
+        (l.vch_running ? "запущено" : "остановлено")) +
+        (l.vch_elapsed_s !== null && l.vch_elapsed_s !== undefined ?
+        " — " + l.vch_elapsed_s + " с" : "") + "</div>";
+    } else { lastCell.textContent = "срезов ещё нет"; }
+  } catch (e) { /* обновимся на следующем такте */ }
+}
+refreshMeasurements();
+setInterval(refreshMeasurements, 5000);
 </script>
 <script>
 async function refreshAuth() {

@@ -295,12 +295,17 @@ class Scheduler:
                                    remain_s=None, session_id=None)
 
     def _phase_measure(self, measure_s: int, note: str) -> None:
-        """Фаза «замер/фиксация»: клик «Старт», ожидание T с по TICK_S,
-        обновление остатка на панели; по истечении — клик «Стоп», событие.
+        """Фаза «замер/фиксация»: переименование файлов данных, клик «Старт»,
+        ожидание T с по TICK_S, обновление остатка на панели; по истечении —
+        клик «Стоп», событие.
 
-        В непрерывном режиме measure_s = snapshot_interval_s: каждый
-        такой отрезок — фиксация результата (таблица 7)."""
+        Перед каждым стартом файлы данных переименовываются: прибор
+        дописывает в них при остановке/старте, а переименование даёт ему
+        свежие файлы (ключ rotate_files_on_start). В непрерывном режиме
+        measure_s = snapshot_interval_s: каждый такой отрезок — фиксация
+        результата (таблица 7)."""
         self._set_status(phase="measure")
+        self._rotate_files_before_start()
         self._do_click_start()
         deadline = time.monotonic() + measure_s
         while time.monotonic() < deadline:
@@ -328,6 +333,31 @@ class Scheduler:
     def _stop_requested(self) -> bool:
         """«Стоп» от оператора или остановка приложения."""
         return self._stopping or self._shutdown.is_set()
+
+    def _rotate_files_before_start(self) -> None:
+        """Переименование файлов данных перед стартом замера.
+
+        Прибор дописывает в файлы при остановке/старте — перед каждым
+        стартом файлы переименовываются с суффиксом времени
+        (file_watcher.rotate_data_files), чтобы данные не смешивались.
+        Отказ не прерывает старт замера (NFR-03): фиксируется событием.
+        """
+        if not config_loader.get_bool(self.settings, "rotate_files_on_start",
+                                     True):
+            return
+        try:
+            import file_watcher                     # ленивый импорт
+            renamed = file_watcher.rotate_data_files(self.settings)
+        except Exception as exc:                    # noqa: BLE001
+            self._event("ERROR",
+                        f"переименование файлов перед стартом не выполнено: {exc}")
+            return
+        if renamed:
+            names = ", ".join(item["name"] for item in renamed[:10])
+            more = f" (+{len(renamed) - 10})" if len(renamed) > 10 else ""
+            self._event("INFO", "перед стартом переименовано файлов: "
+                        f"{len(renamed)} — {names}{more}")
+            logger.info("Переименовано перед стартом: %d", len(renamed))
 
     # --- Сессии и события в резерве (задачи 3–5) ----------------------------
 

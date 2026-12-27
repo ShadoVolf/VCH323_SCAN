@@ -438,3 +438,64 @@ def test_autostart_bad_mode_logged_not_fatal(tmp_path):
         webapp.settings = saved_s
         sch.stop()
         local.close()
+
+
+# --- Переименование файлов данных перед стартом замера ------------------------
+
+def test_rotation_called_before_start_click(tmp_path, monkeypatch):
+    """Перед каждым кликом «Старт» файлы данных переименовываются."""
+    import file_watcher
+    calls = []
+
+    def fake_rotate(settings):
+        calls.append(list(settings))
+        return [{"old": "a.dat", "new": "a_20261227_1530.dat",
+                  "name": "a_20261227_1530.dat"}]
+
+    monkeypatch.setattr(file_watcher, "rotate_data_files", fake_rotate)
+    sch, clicks, local = make_scheduler(tmp_path)
+    try:
+        sch.command_start("single", measure_s=1)
+        assert wait_for(lambda: not sch.command_status()["active"])
+        assert calls                       # ротация выполнена до клика
+        assert clicks.starts >= 1
+        events = event_rows(local)
+        assert any("переименовано файлов: 1" in r[2] for r in events)
+    finally:
+        local.close()
+
+
+def test_rotation_disabled_by_key(tmp_path, monkeypatch):
+    """rotate_files_on_start=0 — файлы не переименовываются."""
+    import file_watcher
+    calls = []
+    monkeypatch.setattr(file_watcher, "rotate_data_files",
+                        lambda settings: calls.append(1) or [])
+    sch, clicks, local = make_scheduler(tmp_path, rotate_files_on_start="0")
+    try:
+        sch.command_start("single", measure_s=1)
+        assert wait_for(lambda: not sch.command_status()["active"])
+        assert calls == []                  # ротация выключена
+        assert clicks.starts >= 1           # замер при этом идёт
+    finally:
+        local.close()
+
+
+def test_rotation_failure_does_not_block_start(tmp_path, monkeypatch):
+    """Сбой ротации — событие ERROR, замер всё равно стартует (NFR-03)."""
+    import file_watcher
+
+    def broken_rotate(settings):
+        raise RuntimeError("файл занят")
+
+    monkeypatch.setattr(file_watcher, "rotate_data_files", broken_rotate)
+    sch, clicks, local = make_scheduler(tmp_path)
+    try:
+        sch.command_start("single", measure_s=1)
+        assert wait_for(lambda: not sch.command_status()["active"])
+        assert clicks.starts >= 1
+        events = event_rows(local)
+        assert any("переименование файлов перед стартом не выполнено" in r[2]
+                   for r in events)
+    finally:
+        local.close()

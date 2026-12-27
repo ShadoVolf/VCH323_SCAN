@@ -150,6 +150,41 @@ CREATE TABLE IF NOT EXISTS vch325_measurements (
     KEY idx_measurements_session (session_id, kind, label)
 ) ENGINE=InnoDB DEFAULT CHARSET=cp1251;
 
+-- PNG-блобы скринов: пишутся фоновым захватом при доступной MySQL
+-- (db.store_screenshot_blob, таблица создаётся при первом обращении);
+-- локально PNG всегда лежит в screens_dir (NFR-03).
+CREATE TABLE IF NOT EXISTS vch325_screenshot_blobs (
+    id           BIGINT AUTO_INCREMENT PRIMARY KEY,
+    session_id   BIGINT NULL,
+    ts           DATETIME NOT NULL,
+    kind         VARCHAR(16) NOT NULL,     -- window | plot
+    path         VARCHAR(512) NULL,         -- относительный путь локального PNG
+    png          MEDIUMBLOB NOT NULL,
+    size_bytes   INT NOT NULL,
+    KEY idx_blobs_ts (ts)
+) ENGINE=InnoDB DEFAULT CHARSET=cp1251;
+
+-- Срезы данных измерения каждые measurement_interval_s: последний отсчёт
+-- каналов ch0/ch1 (файлы каналов — txt_dir), среднее последних 100, всего
+-- отсчётов и статус окна ПО. Резерв SQLite — всегда; прямая запись в MySQL
+-- при доступности и перенос db_sync позже (ключ sqlite_rowid — без дублей).
+CREATE TABLE IF NOT EXISTS vch325_measurement_snapshots (
+    id            BIGINT AUTO_INCREMENT PRIMARY KEY,
+    session_id    BIGINT NULL,
+    ts            DATETIME NOT NULL,
+    ch0_last      DOUBLE NULL,
+    ch0_mean      DOUBLE NULL,
+    ch0_count     BIGINT NULL,
+    ch1_last      DOUBLE NULL,
+    ch1_mean      DOUBLE NULL,
+    ch1_count     BIGINT NULL,
+    vch_running   TINYINT NULL,            -- 1/0/NULL — окно ПО не прочитано
+    vch_elapsed_s BIGINT NULL,
+    sqlite_rowid  BIGINT NULL,
+    UNIQUE KEY uq_sqlite_rowid (sqlite_rowid),
+    KEY idx_snapshots_ts (ts)
+) ENGINE=InnoDB DEFAULT CHARSET=cp1251;
+
 -- Учётные записи и роли — как в TCH2200 (авторизация, этап 7, задачи 4–5).
 CREATE TABLE IF NOT EXISTS пользователи (
     ID       INT AUTO_INCREMENT PRIMARY KEY,

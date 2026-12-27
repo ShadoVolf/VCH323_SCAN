@@ -21,13 +21,14 @@ full_spectra_to_db / samples_to_db (раздел 7 плана, NFR по объё
 from __future__ import annotations
 
 import logging
+import re
 import math
 import shutil
 import threading
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 import config_loader
 import local_db
@@ -39,16 +40,97 @@ logger = logging.getLogger("vch325.file_watcher")
 # Форматы (таблица 2, Приложение А) и парсеры этапа 2
 KIND_BY_SUFFIX = {".csv": "csv", ".dat": "dat", ".inf": "inf"}
 
+# Файлы каналов: 251226ch0.txt и переименованные перед стартом замера
+# 251226ch0_20261227_1530[[_N]].txt — суффикс времени ротации не меняет
+# формат (classify остаётся применим к переименованным файлам).
+_CHANNEL_TXT_RE = re.compile(r"ch([01])(?:_\d{8}_\d{6}(?:_\d+)?)?\.txt$")
+
 
 def classify(name: str) -> Optional[str]:
-    """Формат файла по имени: ch0/ch1, csv, dat, inf; None — не файл данных."""
+    """Формат файла по имени: ch0/ch1, csv, dat, inf; None — не файл данных.
+
+    Файлы каналов узнаются и после переименования перед стартом замера
+    (суффикс _ГГГГММДД_ЧЧММСС), формат .dat/.csv/.inf — по расширению
+    (ротация суффиксом расширение не меняет).
+    """
     low = name.lower()
-    if low.endswith("ch0.txt"):
-        return "ch0"
-    if low.endswith("ch1.txt"):
-        return "ch1"
+    match = _CHANNEL_TXT_RE.search(low)
+    if match:
+        return f"ch{match.group(1)}"
     suffix = Path(low).suffix
     return KIND_BY_SUFFIX.get(suffix)
+
+
+# --- Папки наблюдения: .dat и .txt в разных директориях ----------------------
+
+def effective_watch_dirs(settings: Dict[str, str]) -> List[Tuple[str, Path]]:
+    """Папки наблюдения: dat_dir (файлы .dat/.inf/.csv) и txt_dir (ch0/ch1.txt).
+
+    Файлы .dat и .txt лежат в разных директориях — ключи задаёт оператор
+    (страница /settings). Пустое значение ключа — общая папка data_dir
+    (запасной вариант: все форматы в одной папке — прежнее поведение).
+    Каталог, совпадающий с data_dir, помечается «data»: архив сохраняет
+    прежнюю разметку (файлы прямо в archive_dir/<подпапки>). Повторяющиеся
+    пути склеиваются.
+    """
+    data = str(settings.get("data_dir", r"C:\VCH325\Data")).strip()
+    dat = str(settings.get("dat_dir", "")).strip()
+    txt = str(settings.get("txt_dir", "")).strip()
+    dirs: List[Tuple[str, Path]] = []
+    seen = set()
+    for label, raw in (("dat", dat or data), ("txt", txt or data)):
+        if not raw:
+            continue
+        path = Path(config_loader.resolve_path(raw))
+        if str(path) in seen:
+            continue
+        seen.add(str(path))
+        dirs.append(("data" if raw == data else label, path))
+    if not dirs:
+        dirs.append(("data", Path(r"C:\VCH325\Data")))
+    return dirs
+
+
+# --- Переименование файлов перед стартом замера -----------------------------
+
+def rotate_data_files(settings: Dict[str, str],
+                      now: Optional[datetime] = None) -> List[Dict[str, str]]:
+    """Переименовывает файлы данных с суффиксом времени (перед стартом).
+
+    Прибор дописывает данные в те же файлы при повторной установке
+    «Стоп»/«Старт», поэтому перед стартом замера существующие файлы
+    переименовываются (имя_ГГГГММДД_ЧЧММСС.расширение, при коллизии —
+    допись _1, _2…): прибор создаёт свежие файлы, переименованные
+    разбираются мониторингом и архивируются. Отказ (файл занят, папка
+    недоступна) не прерывает старт — фиксируется в журнале.
+    """
+    stamp = (now or datetime.now()).strftime("%Y%m%d_%H%M%S")
+    renamed: List[Dict[str, str]] = []
+    for _label, directory in effective_watch_dirs(settings):
+        try:
+            entries = [entry for entry in directory.rglob("*")
+                       if entry.is_file()
+                       and classify(entry.name) is not None]
+        except OSError as exc:
+            logger.warning("Папка данных %s недоступна: %s", directory, exc)
+            continue
+        for entry in sorted(entries):
+            target = entry.with_name(f"{entry.stem}_{stamp}{entry.suffix}")
+            counter = 1
+            while target.exists():
+                target = entry.with_name(
+                    f"{entry.stem}_{stamp}_{counter}{entry.suffix}")
+                counter += 1
+            try:
+                entry.rename(target)
+            except OSError as exc:
+                logger.warning("Файл %s не переименован: %s", entry, exc)
+                continue
+            renamed.append({"old": str(entry), "new": str(target),
+                            "name": target.name})
+            logger.info("Файл переименован перед стартом: %s -> %s",
+                        entry.name, target.name)
+    return renamed
 
 
 PARSERS = {
@@ -87,6 +169,22 @@ def allan_deviation(values: List[float],
     return result
 
 
+def _mature_priority(path: str) -> tuple:
+    """Порядок обработки дозревших файлов: каналы → CSV → остальное.
+
+    Таблицы результатов v1.2 строятся по спектру CSV с кэшами каналов
+    (_store_results_cross): каналы ch0/ch1 обрабатываются раньше CSV,
+    как и пишет их штатное ПО. Порядок возвращает не каталог, а приоритет —
+    одновременное дозревание (переименование перед стартом) не путает его.
+    """
+    kind = classify(Path(path).name)
+    if kind in ("ch0", "ch1"):
+        return (0, str(path))
+    if kind == "csv":
+        return (1, str(path))
+    return (2, str(path))
+
+
 class FileWatcher:
     """Мониторинг папки данных: дозревание, разбор, запись, журнал, архив."""
 
@@ -96,16 +194,22 @@ class FileWatcher:
         """settings — из config_loader; local — резерв (учёт результатов);
         session_provider возвращает id активной сессии (этап 6) или None;
         poll_s — такт потока дозревания (в тестах ускоряется).
+
+        Папки наблюдения — dat_dir (.dat/.inf/.csv) и txt_dir (ch0/ch1.txt):
+        файлы .dat и .txt лежат в разных директориях; пустые ключи —
+        общая data_dir (совместимость).
         """
         self.settings = dict(settings)
         self.data_dir = Path(config_loader.resolve_path(
             settings.get("data_dir", r"C:\VCH325\Data")))
+        self.watch_dirs = effective_watch_dirs(settings)
         self.archive_dir = Path(config_loader.resolve_path(
             settings.get("archive_dir", r".\archive")))
         self.stable_s = config_loader.get_float(settings, "file_stable_s", 3.0)
         self.poll_s = poll_s
         self._local = local
         self._session_provider = session_provider or (lambda: None)
+        self._observers = []
         self._observer = None
         self._thread: Optional[threading.Thread] = None
         self._stop = threading.Event()
@@ -132,25 +236,33 @@ class FileWatcher:
             self._tracked.setdefault(str(path), None)
 
     def _scan(self) -> None:
-        """Полное сканирование data_dir: файлы, не попавшие в события.
+        """Полное сканирование папок наблюдения: файлы, не попавшие в события.
 
         Устойчивость (задача 6): часть событий может потеряться при
-        конкурентом доступе; раз в цикл папка сканируется целиком.
+        конкурентом доступе; раз в цикл папки сканируются целиком.
+        Список папок пересчитывается на каждом такте — созданная позже
+        старта папка подхватывается без перезапуска (NFR-03).
         """
-        try:
-            entries = list(self.data_dir.rglob("*"))
-        except OSError as exc:
-            logger.warning("Папка данных недоступна: %s", exc)
-            return
-        for entry in entries:
-            if entry.is_file() and classify(entry.name):
-                with self._tracked_lock:
-                    self._tracked.setdefault(str(entry), None)
+        self.watch_dirs = effective_watch_dirs(self.settings)
+        for _label, directory in self.watch_dirs:
+            try:
+                entries = list(directory.rglob("*"))
+            except OSError as exc:
+                logger.warning("Папка данных %s недоступна: %s", directory, exc)
+                continue
+            for entry in entries:
+                if entry.is_file() and classify(entry.name):
+                    with self._tracked_lock:
+                        self._tracked.setdefault(str(entry), None)
 
     # --- Дозревание (задача 2) ------------------------------------------------
 
     def _matured(self) -> List[str]:
-        """Файлы с размером, стабильным file_stable_s секунд."""
+        """Файлы с размером, стабильным file_stable_s секунд.
+
+        Порядок: каналы ch0/ch1 раньше CSV (кэши каналов к моменту
+        спектра — таблицы v1.2 заполнены), затем прочие форматы.
+        """
         now = time.time()
         ready = []
         with self._tracked_lock:
@@ -168,6 +280,7 @@ class FileWatcher:
                     ready.append(path)
             for path in ready:
                 del self._tracked[path]
+        ready.sort(key=_mature_priority)
         return ready
 
     # --- Разбор и запись (задача 3) -------------------------------------------
@@ -353,9 +466,7 @@ class FileWatcher:
         # архив (задача 5)
         archived = None
         try:
-            rel = path.relative_to(self.data_dir) if path.is_relative_to(
-                self.data_dir) else Path(path.name)
-            target = self.archive_dir / rel
+            target = self.archive_dir / self._archive_rel(path)
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(path, target)
             archived = str(target)
@@ -372,6 +483,19 @@ class FileWatcher:
                 "rows": rows, "warnings": warnings, "errors": errors,
                 "archived": archived}
 
+    def _archive_rel(self, path: Path) -> Path:
+        """Относительный путь файла в архиве: по папке наблюдения-источнику.
+
+        Файлы из общей data_dir лежат в архиве по прежней схеме
+        (архив/<подпапки>), из отдельных dat_dir/txt_dir — в подпапках
+        dat/ и txt/ (разные директории не смешиваются).
+        """
+        for label, directory in self.watch_dirs:
+            if path.is_relative_to(directory):
+                rel = path.relative_to(directory)
+                return rel if label == "data" else Path(label) / rel
+        return Path(path.name)
+
     # --- Поток мониторинга ------------------------------------------------------
 
     def start(self) -> None:
@@ -384,7 +508,7 @@ class FileWatcher:
         self._start_observer()
 
     def _start_observer(self) -> None:
-        """Задача 1: наблюдатель watchdog за data_dir."""
+        """Задача 1: наблюдатели watchdog за всеми папками наблюдения."""
         try:
             from watchdog.events import FileSystemEventHandler
             from watchdog.observers import Observer
@@ -396,21 +520,26 @@ class FileWatcher:
                     if not event.is_directory:
                         watcher.note_event(event.src_path)
 
-            if Observer is not None and self.data_dir.is_dir():
-                self._observer = Observer()
-                self._observer.schedule(
-                    Handler(), str(self.data_dir), recursive=True)
-                self._observer.daemon = True
-                self._observer.start()
-                logger.info("watchdog следит за %s", self.data_dir)
+            if Observer is not None:
+                for _label, directory in self.watch_dirs:
+                    if not directory.is_dir():
+                        continue
+                    observer = Observer()
+                    observer.schedule(
+                        Handler(), str(directory), recursive=True)
+                    observer.daemon = True
+                    observer.start()
+                    self._observers.append(observer)
+                    logger.info("watchdog следит за %s", directory)
         except Exception as exc:                 # noqa: BLE001
             logger.warning("watchdog недоступен (%s) — остаётся "
                           "периодическое сканирование", exc)
 
     def _loop(self) -> None:
         """Цикл: сканирование, дозревание, обработка (критерий: ≤ 5 с)."""
-        logger.info("Мониторинг папки данных: %s (дозревание %d с)",
-                    self.data_dir, self.stable_s)
+        logger.info("Мониторинг папок данных: %s (дозревание %d с)",
+                    ", ".join(str(d) for _l, d in self.watch_dirs),
+                    self.stable_s)
         while not self._stop.wait(self.poll_s):
             self._scan()
             for path in self._matured():
@@ -421,6 +550,13 @@ class FileWatcher:
         if self._thread is not None:
             self._thread.join(timeout=timeout)
             self._thread = None
+        for observer in self._observers:
+            observer.stop()
+            try:
+                observer.join(timeout=timeout)
+            finally:
+                pass
+        self._observers = []
         if self._observer is not None:
             self._observer.stop()
             try:

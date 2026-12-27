@@ -93,7 +93,7 @@ def test_schema_statements_from_tools_file():
     assert len(stmts) >= 12
     assert "CREATE DATABASE" in stmts[0].upper()
     assert any(s.upper().startswith("USE") for s in stmts)
-    assert sum("sqlite_rowid" in s for s in stmts) == 11  # 11 таблиц данных (v1.2: + skdo_results, fsh_results, measurements)
+    assert sum("sqlite_rowid" in s for s in stmts) == 12  # 12 таблиц данных (v1.2 + план настройки: + skdo_results, fsh_results, measurements, measurement_snapshots)
     assert any("пользователи" in s for s in stmts)
 
 
@@ -152,3 +152,115 @@ def test_sync_columns_start_with_sqlite_rowid(local):
     assert table == "vch325_events"
     assert columns[0] == "sqlite_rowid"
     assert rows[0][0] == 1
+
+
+# --- Скрины-блобы и срезы данных измерения (запись при доступности) ----------
+
+class FakeBlobMySQL:
+    """Фейковое подключение: insert/latest по учётным записям."""
+
+    def __init__(self):
+        self.blobs = []
+        self.snapshots = []
+        self.ensured = 0
+        self.closed = False
+
+    def connect(self, retries=3, timeout_s=5.0):
+        pass
+
+    def ensure_extra_tables(self):
+        self.ensured += 1
+
+    def insert_screenshot_blob(self, session_id, ts, kind, path, png):
+        self.blobs.append((session_id, ts, kind, path, png))
+
+    def latest_screenshot_blob(self):
+        if not self.blobs:
+            return None
+        session_id, ts, kind, _path, png = self.blobs[-1]
+        return {"ts": ts, "session_id": session_id, "png": png}
+
+    def insert_measurement_snapshot(self, row, sqlite_rowid):
+        self.snapshots.append((tuple(row), sqlite_rowid))
+
+    def close(self):
+        self.closed = True
+
+
+def _ok_probe(settings, timeout_s):
+    return True, "подключение установлено"
+
+
+def test_store_screenshot_blob_writes_and_creates_tables(monkeypatch):
+    """Блоб скрина: таблица создаётся (ensure_extra_tables) и строка пишется."""
+    fake = FakeBlobMySQL()
+    monkeypatch.setattr(db, "MySQL", lambda settings: fake)
+    monkeypatch.setattr(db, "check_connection", lambda s, **k: (True, "ok"))
+    ok = db.store_screenshot_blob({}, 3, "2026-12-27 10:00:00",
+                                 "window", "2026-12-27/x.png", b"png-bytes")
+    assert ok is True
+    assert fake.ensured == 1
+    assert fake.blobs == [(3, "2026-12-27 10:00:00", "window",
+                          "2026-12-27/x.png", b"png-bytes")]
+    assert fake.closed
+
+
+def test_store_screenshot_blob_skips_when_mysql_down(monkeypatch):
+    """MySQL недоступна — False, локальный PNG остаётся источником."""
+    monkeypatch.setattr(db, "check_connection", lambda s, **k: (False, "недоступна"))
+    assert db.store_screenshot_blob({}, None, "ts", "window", "p", b"png") is False
+
+
+def test_store_measurement_snapshot_passes_row_and_rowid(monkeypatch):
+    """Срез данных измерения: строка и ключ резерва передаются в MySQL."""
+    fake = FakeBlobMySQL()
+    monkeypatch.setattr(db, "MySQL", lambda settings: fake)
+    monkeypatch.setattr(db, "check_connection", lambda s, **k: (True, "ok"))
+    row = (7, "2026-12-27 10:05:00", 1.5, 1.4, 100,
+           None, None, None, 1, 42)
+    assert db.store_measurement_snapshot({}, row, 15) is True
+    assert fake.snapshots == [(row, 15)]
+    assert fake.ensured == 1
+
+
+def test_fetch_latest_screenshot_blob_serves_latest(monkeypatch):
+    """fetch_latest: последний блоб из MySQL; недоступна — None."""
+    fake = FakeBlobMySQL()
+    monkeypatch.setattr(db, "MySQL", lambda settings: fake)
+    monkeypatch.setattr(db, "check_connection", lambda s, **k: (True, "ok"))
+    assert db.fetch_latest_screenshot_blob({}) is None      # пусто — None
+    db.store_screenshot_blob({}, 1, "2026-12-27 10:00:00",
+                             "window", "a.png", b"png1")
+    db.store_screenshot_blob({}, 2, "2026-12-27 10:01:00",
+                             "window", "b.png", b"png2")
+    blob = db.fetch_latest_screenshot_blob({})
+    assert blob["png"] == b"png2" and blob["session_id"] == 2
+
+
+def test_reset_cache_drops_cached_probe(monkeypatch):
+    """reset_cache: следующая проверка идёт мимо кэша (после смены настроек)."""
+    calls = {"n": 0}
+
+    def fake_probe(settings, timeout_s):
+        calls["n"] += 1
+        return True, "ok"
+
+    monkeypatch.setattr(db, "_probe", fake_probe)
+    monkeypatch.setattr(db, "_cache", {"ts": 0.0, "ok": False, "message": ""})
+    db.check_connection({})                  # первый вызов — зонд + кэш
+    db.check_connection({})                  # второй — из кэша
+    assert calls["n"] == 1
+    db.reset_cache()
+    db.check_connection({})                  # снова зонд
+    assert calls["n"] == 2
+
+
+def test_extra_tables_ddl_two_statements():
+    """DDL дополнительных таблиц: два оператора CREATE TABLE IF NOT EXISTS."""
+    stmts = db.statements_from_sql(db.EXTRA_TABLES_DDL)
+    assert len(stmts) == 2
+    assert all(s.upper().startswith("CREATE TABLE IF NOT EXISTS")
+               for s in stmts)
+    assert any("vch325_screenshot_blobs" in s for s in stmts)
+    assert any("vch325_measurement_snapshots" in s for s in stmts)
+    assert "MEDIUMBLOB" in db.EXTRA_TABLES_DDL

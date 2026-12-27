@@ -26,6 +26,7 @@ import config_loader
 import db
 import file_watcher
 import local_db
+import measure_snap
 import scheduler
 import screen_grab
 import vch_control
@@ -261,6 +262,60 @@ def get_file_watcher() -> Optional[file_watcher.FileWatcher]:
         return _file_watcher
 
 
+# --- Срезы данных измерения (каждые N минут — отдельная таблица) -------------
+
+_measure_snap: Optional[measure_snap.MeasureSnapshot] = None
+_measure_snap_error: str = ""
+_measure_snap_lock = threading.Lock()
+
+
+def _vch_status_provider() -> Optional[Dict]:
+    """Состояние окна ПО для среза данных измерения (running, elapsed_s)."""
+    control = get_vch_control()
+    if control is None:
+        return None
+    try:
+        state = control.read_state().as_dict()
+    except Exception:                            # noqa: BLE001
+        return None
+    running = state.get("running")
+    if running is None:
+        return None
+    return {"running": bool(running), "elapsed_s": state.get("elapsed_s")}
+
+
+def get_measure_snap() -> Optional[measure_snap.MeasureSnapshot]:
+    """Периодическая фиксация данных измерения — один на процесс.
+
+    Срезы пишутся в резерв SQLite всегда и в MySQL при доступности
+    (таблица vch325_measurement_snapshots создаётся при отсутствии);
+    при недоступной MySQL данные копятся в резерве и переносятся
+    перезаписью db_sync (NFR-03).
+    """
+    global _measure_snap, _measure_snap_error
+    if _measure_snap is not None:
+        return _measure_snap
+    if _measure_snap_error:
+        return None
+    with _measure_snap_lock:
+        if _measure_snap is not None:
+            return _measure_snap
+        if _measure_snap_error:
+            return None
+        try:
+            _measure_snap = measure_snap.MeasureSnapshot(
+                ensure_settings(),
+                local=get_local_db(),
+                session_provider=_scheduler_session_id,
+                status_provider=_vch_status_provider)
+        except Exception as exc:                 # noqa: BLE001
+            _measure_snap_error = str(exc)
+            logger.warning("Срезы данных измерения недоступны: %s",
+                           _measure_snap_error)
+            return None
+        return _measure_snap
+
+
 # --- Планировщик режимов измерения (этап 6) ---------------------------------
 
 _scheduler: Optional[scheduler.Scheduler] = None
@@ -317,7 +372,7 @@ async def lifespan(app: FastAPI):
     Задачи 3 и 5 (таблица 21): роли и admin создаются при старте,
     retention-очистка гоняется по расписанию раз в сутки.
     """
-    grab = watcher = sch = None
+    grab = watcher = sch = snap = None
     if not no_background_mode:
         sch = get_scheduler()           # восстановление сессий — задача 5
         grab = get_screen_grab()
@@ -326,6 +381,9 @@ async def lifespan(app: FastAPI):
         watcher = get_file_watcher()
         if watcher is not None:
             watcher.start()
+        snap = get_measure_snap()
+        if snap is not None:
+            snap.start()
         if sch is not None:
             _scheduler_autostart(sch)
     _first_start_auth()                 # роли и admin (задача 5, таблица 21)
@@ -337,6 +395,8 @@ async def lifespan(app: FastAPI):
         watcher.stop()
     if grab is not None:
         grab.stop()
+    if snap is not None:
+        snap.stop()
     if sch is not None:
         sch.stop()                      # активная сессия закрывается с пометкой
 
@@ -714,6 +774,237 @@ def api_db_sync_status():
     return {"running": running, "last_report": _last_sync_report}
 
 
+# --- Настройки в интерфейсе: БД и расположение файлов (/settings) ------------
+
+SETTINGS_KEYS_DB = ("host", "port", "user", "password", "database", "charset")
+SETTINGS_KEYS_PATHS = ("data_dir", "dat_dir", "txt_dir", "screens_dir",
+                       "archive_dir")
+
+
+@app.get("/settings")
+def settings_page(request: Request):
+    """Страница настроек: индикация и изменение настроек БД и путей файлов.
+
+    Значения подставляются из текущих настроек (пароль не отдаётся —
+    поле пустое, «оставьте пустым, чтобы не менять»); проверка/сохранение —
+    кнопками через /api/settings/test-db и /api/settings.
+    """
+    s = ensure_settings()
+    db_ok, db_message = db.check_connection(s)
+    screenshot_min = config_loader.get_int(s, "screenshot_interval_s", 60) // 60
+    measurement_min = config_loader.get_int(
+        s, "measurement_interval_s", 300) // 60
+    return templates.TemplateResponse(request, "settings.html", {
+        "app_name": APP_NAME,
+        "version": APP_VERSION,
+        "db_ok": db_ok,
+        "db_message": db_message,
+        "values": {
+            "host": s.get("host", ""),
+            "port": s.get("port", ""),
+            "user": s.get("user", ""),
+            "database": s.get("database", ""),
+            "charset": s.get("charset", ""),
+            "data_dir": s.get("data_dir", ""),
+            "dat_dir": s.get("dat_dir", ""),
+            "txt_dir": s.get("txt_dir", ""),
+            "screens_dir": s.get("screens_dir", ""),
+            "archive_dir": s.get("archive_dir", ""),
+            "screenshot_interval_min": screenshot_min,
+            "measurement_interval_min": measurement_min,
+            "rotate_files_on_start": config_loader.get_bool(
+                s, "rotate_files_on_start", True),
+        },
+        "password_set": not config_loader.is_placeholder(s.get("password")),
+    })
+
+
+@app.get("/api/settings")
+def api_settings():
+    """Текущие настройки БД, путей и интервалов; пароль не отдаётся."""
+    s = ensure_settings()
+    db_ok, db_message = db.check_connection(s)
+    paths = {key: s.get(key, "") for key in SETTINGS_KEYS_PATHS}
+    dirs_exist = {}
+    for key in SETTINGS_KEYS_PATHS:
+        raw = str(s.get(key, "")).strip()
+        dirs_exist[key] = bool(
+            raw and Path(config_loader.resolve_path(raw)).is_dir())
+    return {
+        "db": {"host": s.get("host", ""), "port": s.get("port", ""),
+                "user": s.get("user", ""),
+                "database": s.get("database", ""),
+                "charset": s.get("charset", ""),
+                "password_set": not config_loader.is_placeholder(
+                    s.get("password")),
+                "ok": db_ok, "message": db_message},
+        "paths": paths,
+        "dirs_exist": dirs_exist,
+        "effective": {
+            "dat_dir": config_loader.effective_dir(s, "dat_dir"),
+            "txt_dir": config_loader.effective_dir(s, "txt_dir"),
+        },
+        "intervals": {
+            "screenshot_interval_s": config_loader.get_int(
+                s, "screenshot_interval_s", 60),
+            "screenshot_interval_min": config_loader.get_int(
+                s, "screenshot_interval_s", 60) // 60,
+            "measurement_interval_s": config_loader.get_int(
+                s, "measurement_interval_s", 300),
+            "measurement_interval_min": config_loader.get_int(
+                s, "measurement_interval_s", 300) // 60,
+        },
+        "rotate_files_on_start": config_loader.get_bool(
+            s, "rotate_files_on_start", True),
+        "settings_file": str(settings_path or (BASE_DIR / "settings.cfg")),
+    }
+
+
+@app.post("/api/settings")
+async def api_settings_save(request: Request):
+    """Сохранение настроек БД и путей файлов: settings.cfg + применение на лету.
+
+    Тело — JSON: host/port/user/password/database/charset,
+    data_dir/dat_dir/txt_dir/screens_dir/archive_dir,
+    screenshot_interval_min и measurement_interval_min (в минутах),
+    rotate_files_on_start. Пустой пароль — прежний не меняется.
+    Фоновые потоки, зависящие от настроек, перезапускаются; активное
+    измерение не затрагивается.
+    """
+    try:
+        body = await request.json()
+    except Exception:                              # noqa: BLE001
+        raise HTTPException(422, "тело запроса — JSON с настройками")
+    if not isinstance(body, dict):
+        raise HTTPException(422, "тело запроса — JSON с настройками")
+    updates, error = _validate_settings_body(body)
+    if error:
+        raise HTTPException(422, error)
+    applied = _save_and_apply_settings(updates)
+    return {"ok": True, "saved": sorted(updates), "applied": applied}
+
+
+def _validate_settings_body(body: Dict) -> tuple:
+    """Проверка полей /api/settings; возвращает (updates, ошибка | None)."""
+    updates: Dict[str, str] = {}
+    for key in ("host", "user", "database", "charset", "data_dir",
+                "dat_dir", "txt_dir", "screens_dir", "archive_dir"):
+        if key in body:
+            updates[key] = str(body[key]).strip()
+    if "port" in body:
+        try:
+            port = int(str(body["port"]).strip())
+        except (TypeError, ValueError):
+            return {}, "port — целое число 1–65535"
+        if not 1 <= port <= 65535:
+            return {}, "port вне диапазона 1–65535"
+        updates["port"] = str(port)
+    if "password" in body and str(body["password"]).strip():
+        updates["password"] = str(body["password"])
+    for key, seconds_key in (("screenshot_interval_min",
+                             "screenshot_interval_s"),
+                            ("measurement_interval_min",
+                             "measurement_interval_s")):
+        if key in body:
+            try:
+                minutes = int(str(body[key]).strip())
+            except (TypeError, ValueError):
+                return {}, f"{key} — целое число минут"
+            if minutes < 0 or minutes > 1440:
+                return {}, f"{key} вне диапазона 0–1440 минут"
+            updates[seconds_key] = str(minutes * 60)
+    if "rotate_files_on_start" in body:
+        updates["rotate_files_on_start"] = (
+            "1" if body["rotate_files_on_start"] in
+            (True, 1, "1", "true", "да", "on") else "0")
+    return updates, None
+
+
+def _save_and_apply_settings(updates: Dict[str, str]) -> Dict[str, object]:
+    """Сохраняет settings.cfg и применяет изменения без перезапуска.
+
+    Глобальный словарь настроек обновляется на месте (его держат фабрики
+    подключений MySQL), кэш проверки БД сбрасывается, фоновые потоки
+    захвата скринов, мониторинга папок и срезов данных пересоздаются;
+    планировщик перечитывает ключи динамически (snapshot_interval_s,
+    rotate_files_on_start).
+    """
+    path = settings_path or (BASE_DIR / "settings.cfg")
+    merged = config_loader.save_settings(str(path), updates)
+    ensure_settings().update(merged)
+    db.reset_cache()
+    restarted = _restart_workers_after_settings()
+    logger.info("Настройки из интерфейса сохранены (%s); перезапущено: %s",
+                ", ".join(sorted(updates)) or "—",
+                ", ".join(restarted) or "—")
+    return {"restarted": restarted, "settings_file": str(path)}
+
+
+def _restart_workers_after_settings() -> List[str]:
+    """Перезапуск фоновых потоков с новыми настройками (кроме планировщика).
+
+    Потоки, копирующие настройки при создании (захват скринов, мониторинг
+    папок, срезы данных), пересоздаются; планировщик не прерывается — его
+    словарь настроек обновляется на месте.
+    """
+    restarted: List[str] = []
+    for name, attr, err_attr, factory in (
+            ("file_watcher", "_file_watcher", "_file_watcher_error",
+             get_file_watcher),
+            ("screen_grab", "_screen_grab", "_screen_grab_error",
+             get_screen_grab),
+            ("measure_snap", "_measure_snap", "_measure_snap_error",
+             get_measure_snap)):
+        worker = globals()[attr]
+        if worker is None:
+            continue
+        was_running = bool(worker.running)
+        try:
+            worker.stop()
+        except Exception:                          # noqa: BLE001
+            pass
+        globals()[attr] = None
+        globals()[err_attr] = ""
+        if was_running and not no_background_mode:
+            fresh = factory()
+            if fresh is not None:
+                fresh.start()
+                restarted.append(name)
+    if _scheduler is not None:
+        _scheduler.settings.update(ensure_settings())
+        restarted.append("scheduler_settings")
+    return restarted
+
+
+@app.post("/api/settings/test-db")
+async def api_settings_test_db(request: Request):
+    """Проверка предложенных параметров MySQL без сохранения настроек."""
+    try:
+        body = await request.json()
+    except Exception:                              # noqa: BLE001
+        raise HTTPException(422, "тело запроса — JSON с параметрами MySQL")
+    if not isinstance(body, dict):
+        raise HTTPException(422, "тело запроса — JSON с параметрами MySQL")
+    s = dict(ensure_settings())
+    for key in ("host", "user", "database", "charset"):
+        if key in body:
+            value = str(body[key]).strip()
+            if value:
+                s[key] = value
+    if "port" in body and str(body["port"]).strip():
+        try:
+            port = int(str(body["port"]).strip())
+        except (TypeError, ValueError):
+            raise HTTPException(422, "port — целое число 1–65535")
+        if not 1 <= port <= 65535:
+            raise HTTPException(422, "port вне диапазона 1–65535")
+        s["port"] = str(port)
+    if "password" in body and str(body["password"]).strip():
+        s["password"] = str(body["password"])
+    ok, message = db.check_connection(s, timeout_s=3.0, use_cache=False)
+    return {"ok": ok, "message": message}
+
+
 @app.get("/api/vch/status")
 def api_vch_status():
     """Состояние измерения из окна ПО VCH325 (задача 3, этап 3).
@@ -823,6 +1114,72 @@ def api_screenshot_now():
         raise HTTPException(status_code=502, detail=str(exc))
 
 
+@app.get("/api/screenshots/last")
+def api_screenshots_last():
+    """Последний скрин: метаданные и наличие блоба в MySQL (индикация)."""
+    s = ensure_settings()
+    blob = db.fetch_latest_screenshot_blob(s)
+    grab = get_screen_grab()
+    local = get_local_db()
+    last = dict(grab.last) if grab and grab.last else None
+    if last is None and local is not None:
+        shots = local.recent_screenshots(1)
+        if shots:
+            last = dict(shots[0])
+    return {"mysql_blob": {"available": blob is not None,
+                           "ts": blob["ts"] if blob else None},
+            "last": last}
+
+
+@app.get("/api/screenshots/last/image")
+def api_screenshots_last_image():
+    """PNG последнего скрина: из MySQL при доступности, иначе локальный файл.
+
+    Интерфейс показывает последний скрин (панель и /live) даже при
+    недоступной БД — раздаётся локальный PNG из screens_dir.
+    """
+    s = ensure_settings()
+    blob = db.fetch_latest_screenshot_blob(s)
+    if blob is not None and blob.get("png"):
+        return Response(content=blob["png"], media_type="image/png")
+    root = Path(config_loader.resolve_path(
+        s.get("screens_dir", r".\screens"))).resolve()
+    rel_path = None
+    grab = get_screen_grab()
+    local = get_local_db()
+    if grab is not None and grab.last:
+        rel_path = grab.last.get("path")
+    if not rel_path and local is not None:
+        shots = local.recent_screenshots(1)
+        if shots:
+            rel_path = shots[0].get("path")
+    if rel_path:
+        target = (root / str(rel_path)).resolve()
+        if (root == target or root in target.parents) and target.is_file():
+            return FileResponse(str(target), media_type="image/png")
+    raise HTTPException(status_code=404, detail="Скринов ещё нет")
+
+
+# --- Срезы данных измерения (каждые N минут — отдельная таблица) -------------
+
+@app.get("/api/measurements")
+def api_measurements():
+    """Срезы данных измерения: состояние таймера и последний срез (панель)."""
+    snap = get_measure_snap()
+    local = get_local_db()
+    last = local.last_measurement_snapshot() if local else None
+    state = {
+        "enabled": bool(snap and snap.interval_s > 0),
+        "interval_s": snap.interval_s if snap else 0,
+        "running": snap.running if snap else False,
+        "written": snap.written if snap else 0,
+        "in_db": snap.in_db if snap else 0,
+        "failed": snap.failed if snap else 0,
+        "txt_dir": str(snap.txt_dir) if snap else "",
+    }
+    return {"state": state, "last": last}
+
+
 @app.get("/live")
 def live(request: Request):
     """Живой скрин: последний снимок окна ПО VCH325 (критерий этапа 4)."""
@@ -861,6 +1218,9 @@ def api_files():
     state = {
         "running": watcher.running if watcher else False,
         "data_dir": str(watcher.data_dir) if watcher else "",
+        "dirs": [{"label": label, "path": str(directory)}
+                 for label, directory in getattr(watcher, "watch_dirs", [])]
+                 if watcher else [],
         "stable_s": watcher.stable_s if watcher else 0,
         "tracked": len(watcher._tracked) if watcher else 0,
         "processed": len(watcher.processed) if watcher else 0,
@@ -1101,14 +1461,19 @@ def api_session_plot(session_id: int, kind: str):
     spec_points = [m for m in meas if m["kind"] == "spectrum"]
     if kind == "spectrum" and spec_points:
         from parsers import SpectrumData
+        # сетка частот и кривые собираются порознь: сетка — все x первой
+        # кривой (кривые спектра разделяют одну сетку CSV), кривые
+        # обрезаются до общей длины (выборка LIMIT может быть неполной)
         curves: Dict[str, List[float]] = {}
-        grid: List[float] = []
+        xs: Dict[str, List[float]] = {}
         for m in spec_points:
-            if m["label"] not in curves:
-                curves[m["label"]] = []
-                grid.append(float(m["x"]))
-            curves[m["label"]].append(float(m["y"]))
-        spectrum = SpectrumData(f"session_{session_id}", grid, curves)
+            curves.setdefault(m["label"], []).append(float(m["y"]))
+            xs.setdefault(m["label"], []).append(float(m["x"]))
+        grid = xs[next(iter(xs))]
+        size = min(len(values) for values in curves.values())
+        spectrum = SpectrumData(
+            f"session_{session_id}", grid[:size],
+            {label: values[:size] for label, values in curves.items()})
         return Response(content=plots.plot_spectrum(spectrum),
                         media_type="image/png")
     ch0 = [float(m["y"]) for m in meas
@@ -1123,17 +1488,29 @@ def api_session_plot(session_id: int, kind: str):
 
 
 def _latest_data_file(settings: Dict[str, str], suffix: str) -> Optional[Path]:
-    """Последний файл данных с суффиксом в data_dir (для графиков)."""
-    data_dir = Path(config_loader.resolve_path(
-        settings.get("data_dir", r"C:\VCH325\Data")))
-    try:
-        files = sorted((f for f in data_dir.rglob("*")
-                        if f.is_file() and f.name.lower().endswith(
-                            suffix.lower().lstrip("."))),
-                       key=lambda f: f.stat().st_mtime, reverse=True)
-    except OSError:
+    """Последний файл данных с суффиксом в папках наблюдения (для графиков).
+
+    Файлы каналов ch0/ch1.txt ищутся в txt_dir, спектры CSV — в dat_dir
+    (.dat/.inf/.csv); пустые ключи означают общую data_dir (совместимость:
+    все форматы в одной папке).
+    """
+    if suffix.lower().endswith(".txt"):
+        directories = [config_loader.effective_dir(settings, "txt_dir")]
+    else:
+        directories = [config_loader.effective_dir(settings, "dat_dir")]
+    files: List[Path] = []
+    for directory in directories:
+        if not directory:
+            continue
+        try:
+            files += [f for f in Path(directory).rglob("*")
+                      if f.is_file() and f.name.lower().endswith(
+                          suffix.lower().lstrip("."))]
+        except OSError:
+            continue
+    if not files:
         return None
-    return files[0] if files else None
+    return max(files, key=lambda f: f.stat().st_mtime)
 
 
 def _channel_values(path: Optional[Path]) -> List[float]:

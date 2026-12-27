@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ app_name }} — настройки</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <div class="brand">{{ app_name }} <span class="version">v{{ version }}</span></div>
+  <div class="subtitle">Настройки базы данных и расположения файлов — индикация и изменение</div>
+</header>
+<main>
+  <section class="card" id="card-db-state">
+    <h2>Состояние MySQL</h2>
+    <table class="state">
+      <tr><th>Подключение</th><td id="db-state" class="{{ 'ok' if db_ok else 'err' }}">{{ db_message }}</td></tr>
+      <tr><th>Пароль в конфигурации</th><td>{% if password_set %}задан{% else %}не задан (заглушка){% endif %}</td></tr>
+    </table>
+  </section>
+
+  <form id="settings-form" class="card" onsubmit="return false">
+    <h2>База данных (MySQL)</h2>
+    <div class="form-grid">
+      <label>Хост (host) <input type="text" id="f-host" value="{{ values.host }}"></label>
+      <label>Порт (port) <input type="number" id="f-port" value="{{ values.port }}" min="1" max="65535"></label>
+      <label>Пользователь (user) <input type="text" id="f-user" value="{{ values.user }}"></label>
+      <label>Пароль (password)
+        <input type="password" id="f-password" placeholder="оставьте пустым, чтобы не менять"></label>
+      <label>База (database) <input type="text" id="f-database" value="{{ values.database }}"></label>
+      <label>Кодировка (charset) <input type="text" id="f-charset" value="{{ values.charset }}"></label>
+    </div>
+
+    <h2>Расположение файлов</h2>
+    <div class="form-grid">
+      <label>Общая папка данных (data_dir)
+        <input type="text" id="f-data_dir" value="{{ values.data_dir }}"></label>
+      <label>Папка .dat/.inf/.csv (dat_dir)
+        <input type="text" id="f-dat_dir" value="{{ values.dat_dir }}"
+          placeholder="пусто = data_dir"></label>
+      <label>Папка файлов каналов ch0/ch1.txt (txt_dir)
+        <input type="text" id="f-txt_dir" value="{{ values.txt_dir }}"
+          placeholder="пусто = data_dir"></label>
+      <label>Папка скринов (screens_dir)
+        <input type="text" id="f-screens_dir" value="{{ values.screens_dir }}"></label>
+      <label>Папка архива (archive_dir)
+        <input type="text" id="f-archive_dir" value="{{ values.archive_dir }}"></label>
+    </div>
+    <table class="state" id="dirs-state">
+      <tr><th>Папка data_dir</th><td id="dir-data_dir" class="state-pending">проверка…</td></tr>
+      <tr><th>Папка dat_dir</th><td id="dir-dat_dir" class="state-pending">проверка…</td></tr>
+      <tr><th>Папка txt_dir</th><td id="dir-txt_dir" class="state-pending">проверка…</td></tr>
+      <tr><th>Папка screens_dir</th><td id="dir-screens_dir" class="state-pending">проверка…</td></tr>
+      <tr><th>Папка archive_dir</th><td id="dir-archive_dir" class="state-pending">проверка…</td></tr>
+      <tr><th>Итог: папка .dat/.inf/.csv</th><td id="dir-effective-dat" class="state-pending">—</td></tr>
+      <tr><th>Итог: папка ch0/ch1.txt</th><td id="dir-effective-txt" class="state-pending">—</td></tr>
+    </table>
+
+    <h2>Интервалы и файлы</h2>
+    <div class="form-grid">
+      <label>Скрины, каждые N минут (screenshot_interval_s)
+        <input type="number" id="f-screenshot_interval_min"
+          value="{{ values.screenshot_interval_min }}" min="0" max="1440"></label>
+      <label>Данные измерения, каждые N минут (measurement_interval_s)
+        <input type="number" id="f-measurement_interval_min"
+          value="{{ values.measurement_interval_min }}" min="0" max="1440"></label>
+      <label class="checkbox-line">
+        <input type="checkbox" id="f-rotate_files_on_start"
+          {% if values.rotate_files_on_start %}checked{% endif %}>
+        переименовывать файлы данных перед стартом замера
+        (прибор дописывает в файлы при остановке/старте)</label>
+    </div>
+
+    <div class="buttons">
+      <button type="button" id="btn-save" onclick="saveSettings()">Сохранить и применить</button>
+      <button type="button" id="btn-test" class="warn" onclick="testDb()">Проверить подключение MySQL</button>
+      <a class="btn-link" href="/">← Панель управления</a>
+    </div>
+    <div id="save-state" class="sync-state">Изменения записываются в settings.cfg рядом с приложением
+    и применяются без перезапуска (фоновые потоки перезапускаются новыми настройками).</div>
+  </form>
+</main>
+<footer>
+  <a href="/">Панель управления</a> · <a href="/live">Живой обзор</a>
+  · <a href="/sessions">История сессий</a> · <a href="/log">Журнал</a>
+</footer>
+<script>
+function el(id) { return document.getElementById(id); }
+
+function collect() {
+  return {
+    host: el("f-host").value.trim(),
+    port: el("f-port").value.trim(),
+    user: el("f-user").value.trim(),
+    password: el("f-password").value,
+    database: el("f-database").value.trim(),
+    charset: el("f-charset").value.trim(),
+    data_dir: el("f-data_dir").value.trim(),
+    dat_dir: el("f-dat_dir").value.trim(),
+    txt_dir: el("f-txt_dir").value.trim(),
+    screens_dir: el("f-screens_dir").value.trim(),
+    archive_dir: el("f-archive_dir").value.trim(),
+    screenshot_interval_min: parseInt(el("f-screenshot_interval_min").value, 10),
+    measurement_interval_min: parseInt(el("f-measurement_interval_min").value, 10),
+    rotate_files_on_start: el("f-rotate_files_on_start").checked
+  };
+}
+
+async function testDb() {
+  const out = el("save-state");
+  const body = collect();
+  if (!body.password) delete body.password;
+  el("btn-test").disabled = true;
+  out.textContent = "Проверка подключения MySQL…";
+  out.className = "sync-state running";
+  try {
+    const resp = await fetch("/api/settings/test-db", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(body)
+    });
+    const data = await resp.json();
+    out.textContent = (resp.ok ? "" : "Проверка не принята: " + (data.detail || resp.status) + " — ")
+      + (data.ok ? "Подключение установлено: " : "MySQL недоступна: ") + data.message;
+    out.className = "sync-state " + (data.ok ? "ok" : "err");
+    const state = el("db-state");
+    state.textContent = data.message;
+    state.className = data.ok ? "ok" : "err";
+  } catch (e) {
+    out.textContent = "Сервер недоступен.";
+    out.className = "sync-state err";
+  }
+  el("btn-test").disabled = false;
+}
+
+async function saveSettings() {
+  const out = el("save-state");
+  const body = collect();
+  if (!body.password) delete body.password;   // пустой пароль — не менять
+  el("btn-save").disabled = true;
+  out.textContent = "Сохранение…";
+  out.className = "sync-state running";
+  try {
+    const resp = await fetch("/api/settings", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(body)
+    });
+    const data = await resp.json();
+    if (resp.ok) {
+      const applied = (data.applied && data.applied.restarted || []).join(", ");
+      out.textContent = "Настройки сохранены в " + data.applied.settings_file
+        + (applied ? "; перезапущено: " + applied : ".");
+      out.className = "sync-state ok";
+      el("f-password").value = "";
+      refreshState();
+    } else {
+      out.textContent = "Не сохранено: " + (data.detail || resp.status);
+      out.className = "sync-state err";
+    }
+  } catch (e) {
+    out.textContent = "Сервер недоступен.";
+    out.className = "sync-state err";
+  }
+  el("btn-save").disabled = false;
+}
+
+async function refreshState() {
+  try {
+    const data = await (await fetch("/api/settings")).json();
+    const state = el("db-state");
+    state.textContent = data.db.message;
+    state.className = data.db.ok ? "ok" : "err";
+    for (const key of ["data_dir", "dat_dir", "txt_dir", "screens_dir", "archive_dir"]) {
+      const cell = el("dir-" + key);
+      if (!cell) continue;
+      const value = data.paths[key];
+      if (value) {
+        cell.textContent = data.dirs_exist[key]
+          ? "есть: " + value : "нет папки: " + value;
+        cell.className = data.dirs_exist[key] ? "ok" : "err";
+      } else {
+        cell.textContent = "не задана (data_dir)";
+        cell.className = "warn";
+      }
+    }
+    el("dir-effective-dat").textContent = data.effective.dat_dir;
+    el("dir-effective-txt").textContent = data.effective.txt_dir;
+  } catch (e) { /* сервер перезапускается — обновимся на следующем такте */ }
+}
+
+refreshState();
+setInterval(refreshState, 5000);
+</script>
+</body>
+</html>

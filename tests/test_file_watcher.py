@@ -290,3 +290,156 @@ def test_watchdog_observer_detects_new_file(tmp_path):
         assert watcher.processed, "watchdog/цикл не увидели файл"
     finally:
         watcher.stop()
+
+
+# --- Папки наблюдения: .dat и .txt в разных директориях -----------------------
+
+def test_effective_watch_dirs_separate_and_fallback():
+    """dat_dir и txt_dir заданы — две папки; пустые — общая data_dir."""
+    settings = {"data_dir": r"C:\VCH325\Data",
+                 "dat_dir": r"D:\DAT", "txt_dir": r"E:\TXT"}
+    dirs = file_watcher.effective_watch_dirs(settings)
+    assert [label for label, _ in dirs] == ["dat", "txt"]
+    # пустые ключи — обе директории склеиваются в data_dir («data»)
+    legacy = file_watcher.effective_watch_dirs(
+        {"data_dir": r"C:\VCH325\Data"})
+    assert len(legacy) == 1
+    assert legacy[0][0] == "data"
+    # один ключ задан: data_dir для .dat, txt_dir для каналов
+    mixed = file_watcher.effective_watch_dirs(
+        {"data_dir": r"C:\VCH325\Data", "txt_dir": r"E:\TXT"})
+    assert {label for label, _ in mixed} == {"data", "txt"}
+
+
+def test_watcher_scans_dat_and_txt_dirs(tmp_path):
+    """Файлы из обеих директорий отслеживаются сканированием (задача 1)."""
+    dat_dir = tmp_path / "dat"
+    txt_dir = tmp_path / "txt"
+    dat_dir.mkdir()
+    txt_dir.mkdir()
+    (dat_dir / "261225_01.dat").write_bytes(b"\x00" * 24)
+    (txt_dir / "251226ch0.txt").write_text("1 1.0\n")
+    watcher = file_watcher.FileWatcher(
+        {"data_dir": str(tmp_path / "data"), "dat_dir": str(dat_dir),
+         "txt_dir": str(txt_dir), "archive_dir": str(tmp_path / "archive"),
+         "file_stable_s": "0"}, local=None)
+    assert {label for label, _ in watcher.watch_dirs} == {"dat", "txt"}
+    watcher._scan()
+    tracked_names = {Path(p).name for p in watcher._tracked}
+    assert "261225_01.dat" in tracked_names
+    assert "251226ch0.txt" in tracked_names
+
+
+def test_archive_keeps_dir_labels(tmp_path):
+    """Архив: файлы из dat_dir/txt_dir лежат в подпапках dat/ и txt/."""
+    dat_dir = tmp_path / "dat"
+    txt_dir = tmp_path / "txt"
+    dat_dir.mkdir()
+    txt_dir.mkdir()
+    dat_file = dat_dir / "261225_01.dat"
+    dat_file.write_bytes(b"\x00" * 24)
+    txt_file = txt_dir / "251226ch0.txt"
+    txt_file.write_text("0 1.0\n2 2.0\n")
+    watcher = file_watcher.FileWatcher(
+        {"data_dir": str(tmp_path / "data"), "dat_dir": str(dat_dir),
+         "txt_dir": str(txt_dir), "archive_dir": str(tmp_path / "archive"),
+         "file_stable_s": "0"}, local=_open_db(tmp_path))
+    watcher.process(dat_file)
+    watcher.process(txt_file)
+    archived_dat = tmp_path / "archive" / "dat" / "261225_01.dat"
+    archived_txt = tmp_path / "archive" / "txt" / "251226ch0.txt"
+    assert archived_dat.is_file()
+    assert archived_txt.is_file()
+
+
+# --- Переименование файлов перед стартом замера (rotate_files_on_start) ------
+
+def test_rotate_data_files_renames_with_time_suffix(tmp_path):
+    """Файлы данных переименовываются с суффиксом времени; формат узнаваем."""
+    dat_dir = tmp_path / "dat"
+    txt_dir = tmp_path / "txt"
+    dat_dir.mkdir()
+    txt_dir.mkdir()
+    (dat_dir / "261225_01.dat").write_bytes(b"\x00" * 24)
+    (dat_dir / "261225_01.inf").write_text("header\n")
+    (dat_dir / "25_12_26.csv").write_text("x;1;\n")
+    (txt_dir / "251226ch0.txt").write_text("1 1.0\n")
+    (txt_dir / "прочее.txt").write_text("не файл данных\n")   # не переименуется
+    from datetime import datetime
+    renamed = file_watcher.rotate_data_files(
+        {"data_dir": str(tmp_path / "data"), "dat_dir": str(dat_dir),
+         "txt_dir": str(txt_dir)},
+        now=datetime(2026, 12, 27, 15, 30, 4))
+    assert len(renamed) == 4
+    new_names = {item["name"] for item in renamed}
+    assert "261225_01_20261227_153004.dat" in new_names
+    assert "251226ch0_20261227_153004.txt" in new_names
+    # прежние имена исчезли, новые существуют
+    assert not (dat_dir / "261225_01.dat").exists()
+    assert (dat_dir / "261225_01_20261227_153004.dat").is_file()
+    # посторонний файл не тронут
+    assert (txt_dir / "прочее.txt").is_file()
+    # формат переименованных файлов по-прежнему распознаётся (classify)
+    for item in renamed:
+        assert file_watcher.classify(item["name"]) is not None
+
+
+def test_rotate_data_files_collision_gets_counter(tmp_path):
+    """Коллизия имён — счётчик _1 в суффиксе."""
+    dat_dir = tmp_path / "dat"
+    dat_dir.mkdir()
+    (dat_dir / "261225_01.dat").write_bytes(b"\x00" * 24)
+    (dat_dir / "261225_01_20261227_153004.dat").write_bytes(b"\x00" * 24)
+    from datetime import datetime
+    renamed = file_watcher.rotate_data_files(
+        {"data_dir": str(dat_dir)},
+        now=datetime(2026, 12, 27, 15, 30, 4))
+    # оба файла ротируются; коллизия у первого уходит в счётчик _1
+    names = {item["name"] for item in renamed}
+    assert "261225_01_20261227_153004_1.dat" in names
+    assert (dat_dir / "261225_01_20261227_153004_1.dat").is_file()
+    assert not (dat_dir / "261225_01.dat").exists()
+
+
+def test_rotate_data_files_missing_dirs_do_not_raise(tmp_path):
+    """Несуществующие папки — пустой результат без исключения (NFR-03)."""
+    settings = {"data_dir": str(tmp_path / "nope"),
+                "dat_dir": str(tmp_path / "dat-missing")}
+    assert file_watcher.rotate_data_files(settings) == []
+
+
+def test_rotate_data_files_twice_gives_new_names(tmp_path):
+    """Повторная ротация переименовывает снова — данные не смешиваются."""
+    dat_dir = tmp_path / "dat"
+    dat_dir.mkdir()
+    (dat_dir / "261225_01.dat").write_bytes(b"\x00" * 24)
+    from datetime import datetime
+    first = file_watcher.rotate_data_files(
+        {"data_dir": str(dat_dir)}, now=datetime(2026, 12, 27, 15, 30, 0))
+    second = file_watcher.rotate_data_files(
+        {"data_dir": str(dat_dir)}, now=datetime(2026, 12, 27, 15, 31, 0))
+    assert first[0]["name"] != second[0]["name"]
+    # остаётся один файл с последним (свежим) именем
+    files = list(dat_dir.glob("*.dat"))
+    assert len(files) == 1
+    assert files[0].name == second[0]["name"]
+
+
+def test_matured_channels_before_csv(tmp_path):
+    """Порядок дозревших: каналы ch0/ch1 раньше CSV (кэши для таблиц v1.2)."""
+    watcher = _watcher(tmp_path, _open_db(tmp_path))
+    watcher.data_dir.mkdir(parents=True)
+    for name in ("25_12_26.csv", "251226ch1.txt", "251226ch0.txt",
+                 "261225_01.dat"):
+        (watcher.data_dir / name).write_text("x\n")
+    for name in ("25_12_26.csv", "251226ch1.txt", "251226ch0.txt",
+                 "261225_01.dat"):
+        watcher.note_event(str(watcher.data_dir / name))
+    watcher._tracked = {str(watcher.data_dir / n): (2, 0.0, 0.0)
+                         for n in ("25_12_26.csv", "251226ch1.txt",
+                                   "251226ch0.txt", "261225_01.dat")}
+    ready = watcher._matured()
+    names = [Path(p).name for p in ready]
+    assert names.index("251226ch0.txt") < names.index("25_12_26.csv")
+    assert names.index("251226ch1.txt") < names.index("25_12_26.csv")
+    assert names.index("25_12_26.csv") < names.index("261225_01.dat")

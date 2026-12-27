@@ -152,3 +152,42 @@ def test_ocr_option_off_by_default_and_warning_when_on(tmp_path, caplog):
         grab_on.interval_s = 0          # не запускаем нить
         grab_on.start()
     assert any("CSV" in r.message for r in caplog.records)
+
+
+# --- Блоб скрина в MySQL при доступности ---------------------------------------
+
+def test_capture_once_stores_blob_in_mysql(tmp_path, monkeypatch):
+    """PNG-блоб пишется в MySQL (db.store_screenshot_blob) с теми же данными."""
+    import db
+    stored = {}
+
+    def fake_store(settings, session_id, ts, kind, path, png):
+        stored.update(session_id=session_id, ts=ts, kind=kind,
+                      path=path, png=png, settings=settings)
+        return True
+
+    monkeypatch.setattr(db, "store_screenshot_blob", fake_store)
+    settings = {"screenshot_interval_s": "60",
+                "screens_dir": str(tmp_path / "screens")}
+    grab = screen_grab.ScreenGrab(settings,
+                                  capture_fn=_fake_capture(tmp_path),
+                                  session_provider=lambda: 5)
+    info = grab.capture_once()
+    assert info["in_db"] is True
+    assert stored["session_id"] == 5
+    assert stored["kind"] == "window"
+    assert stored["path"] == info["path"]
+    assert stored["png"] == b"\x89PNG\r\n\x1a\nfake"
+    assert stored["settings"] is settings or stored["settings"] == settings
+
+
+def test_capture_once_mysql_failure_leaves_local_file(tmp_path, monkeypatch):
+    """MySQL недоступна — in_db=False, PNG остаётся локально (NFR-03)."""
+    import db
+    monkeypatch.setattr(db, "store_screenshot_blob",
+                        lambda *a, **k: False)
+    grab = screen_grab.ScreenGrab(_settings(tmp_path),
+                                 capture_fn=_fake_capture(tmp_path))
+    info = grab.capture_once()
+    assert info["in_db"] is False
+    assert Path(grab.screens_dir, info["path"]).is_file()

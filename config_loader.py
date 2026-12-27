@@ -50,6 +50,10 @@ _DEFAULTS: List[Tuple[str, str, Optional[str]]] = [
     ("vch_state_poll_s", "2", None),
     # Пути
     ("data_dir", r"C:\VCH325\Data", None),
+    ("dat_dir", "",
+     "папка файлов .dat/.inf/.csv — пусто = data_dir (дат и txt в разных директориях)"),
+    ("txt_dir", "",
+     "папка файлов каналов ch0/ch1.txt — пусто = data_dir"),
     ("screens_dir", r".\screens", None),
     ("archive_dir", r".\archive", None),
     ("file_stable_s", "3", "дозревание: размер файла стабилен N секунд до разбора"),
@@ -65,6 +69,12 @@ _DEFAULTS: List[Tuple[str, str, Optional[str]]] = [
      "шаг опроса фаз (замер/пауза); меньше — быстрее реакция на «Стоп»"),
     ("screenshot_interval_s", "60", None),
     ("screenshot_ocr", "0", "OCR таблицы значений со скринов (по умолчанию выключено; значения — из CSV)"),
+    ("measurement_interval_s", "300",
+     "срез данных измерения (ch0/ch1 + статус окна) в таблицу "
+     "vch325_measurement_snapshots каждые N секунд; 0 — выключено"),
+    ("rotate_files_on_start", "1",
+     "переименование файлов данных (суффикс времени) перед стартом замера: "
+     "прибор дописывает в них при остановке/старте; 0 — выключено"),
     # Запись в базу данных
     ("full_spectra_to_db", "0", "полные кривые спектра (7 364 точки) в БД"),
     ("samples_to_db", "0", "сырые отсчёты каналов в БД"),
@@ -90,10 +100,11 @@ _GROUPS: List[Tuple[str, Tuple[str, ...]]] = [
     ("Штатная программа VCH325 (автоматизация окна)",
      ("vch_window_title", "vch_btn_start", "vch_btn_stop",
       "vch_click_pause_ms", "vch_state_poll_s")),
-    ("Пути", ("data_dir", "screens_dir", "archive_dir")),
+    ("Пути", ("data_dir", "dat_dir", "txt_dir", "screens_dir", "archive_dir")),
     ("Планировщик (умолчания; переопределяются кнопками веб-интерфейса)",
      ("default_mode", "default_measure_s", "default_pause_s",
-      "snapshot_interval_s", "screenshot_interval_s")),
+      "snapshot_interval_s", "screenshot_interval_s",
+      "measurement_interval_s", "rotate_files_on_start")),
     ("Запись в базу данных",
      ("full_spectra_to_db", "samples_to_db", "cleanup_retention_days")),
     ("Авторизация (как в TCH2200)",
@@ -299,3 +310,38 @@ def sqlite_path(settings: Dict[str, str], base_dir: Optional[str] = None) -> str
     """Путь к файлу локальной базы SQLite (ключ sqlite_path, план v1.1)."""
     return resolve_path(settings.get("sqlite_path", r".\vch325_local.db"),
                         base_dir)
+
+
+def effective_dir(settings: Dict[str, str], key: str,
+                  base_dir: Optional[str] = None) -> str:
+    """Папка формата данных (dat_dir / txt_dir) с запасным вариантом data_dir.
+
+    Файлы .dat и .txt лежат в разных директориях: ключи dat_dir (файлы
+    .dat/.inf/.csv) и txt_dir (файлы каналов ch0/ch1.txt) задаёт оператор
+    (страница /settings). Пустое значение — общая папка data_dir, поэтому
+    конфигурация «все форматы в одной папке» продолжает работать.
+    """
+    value = str(settings.get(key, "")).strip()
+    if not value:
+        value = str(settings.get("data_dir", r"C:\VCH325\Data")).strip()
+    return resolve_path(value, base_dir) if value else ""
+
+
+# --- Сохранение изменений из веб-интерфейса ----------------------------------
+
+def save_settings(path, updates: Dict[str, str]) -> Dict[str, str]:
+    """Применяет изменения к settings.cfg и возвращает объединённые настройки.
+
+    Вызывается страницей /settings: существующий файл читается, значения
+    из updates подставляются поверх, файл переписывается целиком
+    каноническим видом (группы с комментариями как при первом запуске;
+    неизвестные ключи пользователя сохраняются). Запись атомарная.
+    """
+    path = os.fspath(path)
+    existing = parse_settings_text(_read_text(path)) \
+        if os.path.exists(path) else {}
+    merged = dict(DEFAULTS)
+    merged.update(existing)
+    merged.update({k: str(v) for k, v in updates.items()})
+    _atomic_write(path, _render_file(merged, DEFAULTS.keys()))
+    return merged

@@ -67,6 +67,12 @@ TABLE_COLUMNS: Dict[str, Tuple[str, ...]] = {
         ("session_id", "ts", "curve", "offset_hz", "level_db"),
     "vch325_measurements":
         ("session_id", "ts", "kind", "label", "x", "y"),
+    # Срезы данных измерения каждые measurement_interval_s: каналы ch0/ch1
+    # (последний отсчёт, среднее последних 100, всего) + статус окна ПО
+    "vch325_measurement_snapshots":
+        ("session_id", "ts", "ch0_last", "ch0_mean", "ch0_count",
+         "ch1_last", "ch1_mean", "ch1_count", "vch_running",
+         "vch_elapsed_s"),
 }
 
 # Порядок переноса при перезаписи в MySQL: сессии раньше всего, что бы
@@ -83,6 +89,7 @@ SYNC_TABLES: Tuple[str, ...] = (
     "vch325_skdo_results",
     "vch325_fsh_results",
     "vch325_measurements",
+    "vch325_measurement_snapshots",
 )
 
 _SCHEMA = """
@@ -189,6 +196,21 @@ CREATE TABLE IF NOT EXISTS vch325_measurements (
 );
 CREATE INDEX IF NOT EXISTS idx_measurements_session
     ON vch325_measurements(session_id, kind, label);
+CREATE TABLE IF NOT EXISTS vch325_measurement_snapshots (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id     INTEGER,
+    ts             TEXT NOT NULL,
+    ch0_last       REAL,
+    ch0_mean       REAL,
+    ch0_count      INTEGER,
+    ch1_last       REAL,
+    ch1_mean       REAL,
+    ch1_count      INTEGER,
+    vch_running    INTEGER,
+    vch_elapsed_s  INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_snapshots_ts
+    ON vch325_measurement_snapshots(ts);
 """
 
 
@@ -611,6 +633,20 @@ class LocalDB:
                 "FROM vch325_files ORDER BY id DESC LIMIT ?",
                 (limit,)).fetchall()
         return [dict(row) for row in rows]
+
+    def last_measurement_snapshot(self) -> Optional[Dict]:
+        """Последний срез данных измерения (панель — карточка срезов).
+
+        Каналы без файлов — NULL: срез пишется и без данных, чтобы в
+        таблице оставалась непрерывная история каждые N минут.
+        """
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT session_id, ts, ch0_last, ch0_mean, ch0_count, "
+                "ch1_last, ch1_mean, ch1_count, vch_running, "
+                "vch_elapsed_s FROM vch325_measurement_snapshots "
+                "ORDER BY id DESC LIMIT 1").fetchone()
+        return dict(row) if row else None
 
     def is_file_processed(self, name: str, size: int) -> bool:
         """Был ли уже обработан файл с таким именем и размером (задача 4).

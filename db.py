@@ -81,6 +81,11 @@ def check_connection(settings: Dict[str, str], timeout_s: float = 3.0,
     return ok, message
 
 
+def reset_cache() -> None:
+    """Сброс кэша проверки — после смены настроек БД из интерфейса /settings."""
+    _cache.update(ts=0.0, ok=False, message="")
+
+
 # --- Класс MySQL: схема и батч-запись (план v1.1, задачи 7.6–7.7) ---------
 
 class MySQLUnavailableError(RuntimeError):
@@ -89,6 +94,40 @@ class MySQLUnavailableError(RuntimeError):
 
 SCHEMA_FILE = os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "tools", "create_tables.sql")
+
+
+# Дополнительные таблицы (скрины-блобы и срезы данных измерения): создаются
+# отдельно от полного файла схемы, чтобы писать их при первом обращении —
+# «таблицу создаём, если её нет». Те же операторы включены в
+# tools/create_tables.sql (ensure_schema — полная схема).
+EXTRA_TABLES_DDL = """
+CREATE TABLE IF NOT EXISTS vch325_screenshot_blobs (
+    id           BIGINT AUTO_INCREMENT PRIMARY KEY,
+    session_id   BIGINT NULL,
+    ts           DATETIME NOT NULL,
+    kind         VARCHAR(16) NOT NULL,
+    path         VARCHAR(512) NULL,
+    png          MEDIUMBLOB NOT NULL,
+    size_bytes   INT NOT NULL,
+    KEY idx_blobs_ts (ts)
+) ENGINE=InnoDB DEFAULT CHARSET=cp1251;
+CREATE TABLE IF NOT EXISTS vch325_measurement_snapshots (
+    id           BIGINT AUTO_INCREMENT PRIMARY KEY,
+    session_id   BIGINT NULL,
+    ts           DATETIME NOT NULL,
+    ch0_last     DOUBLE NULL,
+    ch0_mean     DOUBLE NULL,
+    ch0_count    BIGINT NULL,
+    ch1_last     DOUBLE NULL,
+    ch1_mean     DOUBLE NULL,
+    ch1_count    BIGINT NULL,
+    vch_running  TINYINT NULL,
+    vch_elapsed_s BIGINT NULL,
+    sqlite_rowid BIGINT NULL,
+    UNIQUE KEY uq_sqlite_rowid (sqlite_rowid),
+    KEY idx_snapshots_ts (ts)
+) ENGINE=InnoDB DEFAULT CHARSET=cp1251;
+"""
 
 
 def statements_from_sql(text: str) -> List[str]:
@@ -172,6 +211,29 @@ class MySQL:
         finally:
             cursor.close()
 
+    def ensure_extra_tables(self) -> None:
+        """Создаёт таблицы блобов скринов и срезов измерений (идемпотентно).
+
+        Отдельно от ensure_schema: запись скрина/среза в MySQL создаёт свою
+        таблицу при первом обращении, не требуя полной схемы.
+        """
+        if self._conn is None:
+            raise MySQLUnavailableError("нет подключения к MySQL (сначала connect())")
+        cursor = self._conn.cursor()
+        try:
+            for statement in statements_from_sql(EXTRA_TABLES_DDL):
+                cursor.execute(statement)
+            self._conn.commit()
+        except Exception as exc:
+            try:
+                self._conn.rollback()
+            except Exception:
+                pass
+            raise MySQLUnavailableError(
+                f"дополнительные таблицы не созданы: {exc}") from exc
+        finally:
+            cursor.close()
+
     def _bulk(self, table: str, columns: Sequence[str], rows: Sequence[Tuple],
               replace: bool) -> int:
         """Батч-запись: INSERT IGNORE (дубли пропускаются) или REPLACE."""
@@ -211,6 +273,81 @@ class MySQL:
                 self._conn.close()
             finally:
                 self._conn = None
+
+    # --- Скрины-блобы и срезы данных измерения (запись при доступности) ----
+
+    def insert_screenshot_blob(self, session_id: Optional[int], ts: str,
+                               kind: str, path: Optional[str],
+                               png: bytes) -> None:
+        """PNG-блоб скрина в vch325_screenshot_blobs (MEDIUMBLOB)."""
+        if self._conn is None:
+            raise MySQLUnavailableError("нет подключения к MySQL (сначала connect())")
+        cursor = self._conn.cursor()
+        try:
+            cursor.execute(
+                "INSERT INTO vch325_screenshot_blobs "
+                "(session_id, ts, kind, path, png, size_bytes) "
+                "VALUES (%s, %s, %s, %s, %s, %s)",
+                (session_id, ts, kind, path, png, len(png)))
+            self._conn.commit()
+        except Exception as exc:
+            try:
+                self._conn.rollback()
+            except Exception:
+                pass
+            raise MySQLUnavailableError(
+                f"скрин не записан в MySQL: {exc}") from exc
+        finally:
+            cursor.close()
+
+    def latest_screenshot_blob(self) -> Optional[Dict[str, object]]:
+        """Последний блоб скрина {ts, session_id, png} или None (таблица пуста)."""
+        if self._conn is None:
+            raise MySQLUnavailableError("нет подключения к MySQL (сначала connect())")
+        cursor = self._conn.cursor()
+        try:
+            cursor.execute(
+                "SELECT ts, session_id, png FROM vch325_screenshot_blobs "
+                "ORDER BY id DESC LIMIT 1")
+            row = cursor.fetchone()
+        except Exception as exc:
+            raise MySQLUnavailableError(
+                f"последний скрин не прочитан из MySQL: {exc}") from exc
+        finally:
+            cursor.close()
+        if row is None:
+            return None
+        return {"ts": row[0], "session_id": row[1], "png": row[2]}
+
+    def insert_measurement_snapshot(self, row: Sequence,
+                                    sqlite_rowid: Optional[int]) -> None:
+        """Срез данных измерения в vch325_measurement_snapshots (INSERT IGNORE).
+
+        row — (session_id, ts, ch0_last, ch0_mean, ch0_count, ch1_last,
+        ch1_mean, ch1_count, vch_running, vch_elapsed_s); sqlite_rowid —
+        ключ строки резерва: перезапись db_sync не дублирует срез.
+        """
+        if self._conn is None:
+            raise MySQLUnavailableError("нет подключения к MySQL (сначала connect())")
+        columns = list(local_db.TABLE_COLUMNS["vch325_measurement_snapshots"])
+        values = list(row) + [sqlite_rowid]
+        placeholder = ", ".join(["%s"] * (len(columns) + 1))
+        cursor = self._conn.cursor()
+        try:
+            cursor.execute(
+                f"INSERT IGNORE INTO vch325_measurement_snapshots "
+                f"({', '.join(columns)}, sqlite_rowid) VALUES ({placeholder})",
+                tuple(values))
+            self._conn.commit()
+        except Exception as exc:
+            try:
+                self._conn.rollback()
+            except Exception:
+                pass
+            raise MySQLUnavailableError(
+                f"срез данных измерения не записан в MySQL: {exc}") from exc
+        finally:
+            cursor.close()
 
 
 # --- Команда перезаписи SQLite → MySQL (задача 7.7) ------------------------
@@ -261,6 +398,87 @@ def sync_from_sqlite(local: local_db.LocalDB, my: MySQL,
     logger.info("Перезапись SQLite → MySQL (%s): %d строк",
                 report["mode"], total)
     return report
+
+
+# --- Скрины и срезы в MySQL при доступности (запись из фоновых потоков) ----
+
+def store_screenshot_blob(settings: Dict[str, str], session_id: Optional[int],
+                          ts: str, kind: str, path: Optional[str],
+                          png: bytes) -> bool:
+    """PNG-блоб скрина в MySQL (таблица создаётся при отсутствии).
+
+    Возвращает True при записи; False — MySQL недоступна: PNG остаётся
+    локальным файлом в screens_dir, захват не прерывается (NFR-03).
+    Кэш check_connection отсекает попытки при недоступной БД.
+    """
+    ok, _ = check_connection(settings)
+    if not ok:
+        return False
+    try:
+        my = MySQL(settings)
+        try:
+            my.connect(retries=1, timeout_s=3.0)
+            my.ensure_extra_tables()
+            my.insert_screenshot_blob(session_id, ts, kind, path, png)
+        finally:
+            my.close()
+        return True
+    except MySQLUnavailableError as exc:
+        logger.warning("Скрин-блоб не записан в MySQL: %s", exc)
+        return False
+    except Exception as exc:                        # noqa: BLE001
+        logger.warning("Скрин-блоб не записан в MySQL: %s", exc)
+        return False
+
+
+def store_measurement_snapshot(settings: Dict[str, str], row: Sequence,
+                               sqlite_rowid: Optional[int]) -> bool:
+    """Срез данных измерения в MySQL (таблица создаётся при отсутствии).
+
+    Резерв SQLite остаётся источником истины: при недоступной MySQL срез
+    переносится позже командой db_sync.py (INSERT IGNORE — без дублей,
+    ключ sqlite_rowid). Возвращает True при прямой записи в MySQL.
+    """
+    ok, _ = check_connection(settings)
+    if not ok:
+        return False
+    try:
+        my = MySQL(settings)
+        try:
+            my.connect(retries=1, timeout_s=3.0)
+            my.ensure_extra_tables()
+            my.insert_measurement_snapshot(row, sqlite_rowid)
+        finally:
+            my.close()
+        return True
+    except MySQLUnavailableError as exc:
+        logger.warning("Срез данных измерения не записан в MySQL: %s", exc)
+        return False
+    except Exception as exc:                        # noqa: BLE001
+        logger.warning("Срез данных измерения не записан в MySQL: %s", exc)
+        return False
+
+
+def fetch_latest_screenshot_blob(settings: Dict[str, str]) \
+        -> Optional[Dict[str, object]]:
+    """Последний скрин из MySQL ({ts, session_id, png}) или None.
+
+    None — MySQL недоступна, не настроена или скринов ещё нет; интерфейс
+    в этом случае раздаёт локальный PNG из screens_dir.
+    """
+    ok, _ = check_connection(settings)
+    if not ok:
+        return None
+    try:
+        my = MySQL(settings)
+        try:
+            my.connect(retries=1, timeout_s=3.0)
+            my.ensure_extra_tables()
+            return my.latest_screenshot_blob()
+        finally:
+            my.close()
+    except Exception:                               # noqa: BLE001
+        return None
 
 
 # --- Retention-очистка (задача 3, таблица 21) --------------------------------

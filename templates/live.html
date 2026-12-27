@@ -3,7 +3,6 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-{% if last %}<meta http-equiv="refresh" content="10">{% endif %}
 <title>{{ app_name }} — живой скрин окна ПО VCH325</title>
 <link rel="stylesheet" href="/static/style.css">
 </head>
@@ -17,8 +16,10 @@
     <h2>Последний скрин</h2>
     {% if last %}
     <p class="note">Время: {{ last.ts }}{% if last.session_id %} · сессия {{ last.session_id }}{% endif %}
-      · файл <code>{{ last.path }}</code></p>
-    <img id="live-shot" src="/screens/{{ last.path }}" alt="Скрин окна ПО VCH325">
+      · файл <a href="/screens/{{ last.path }}"><code>{{ last.path }}</code></a></p>
+    <img id="live-shot" src="/api/screenshots/last/image" alt="Скрин окна ПО VCH325">
+    <p class="note" id="live-source">Изображение раздаётся из MySQL (блоб) либо из локального
+      файла screens_dir — определяется доступностью БД при запросе.</p>
     {% else %}
     <p class="note">Скринов ещё нет: измерение не запущено или окно ПО VCH325
       недоступно. Нажмите «Снять скрин сейчас» на
@@ -27,5 +28,16 @@
     <p><a href="/">← Панель управления</a></p>
   </section>
 </main>
+<script>
+  /* Обновление изображения без перезагрузки страницы: адрес с меткой
+     времени обходит кэш; источник (MySQL-блоб или локальный PNG)
+     выбирает /api/screenshots/last/image. */
+  const img = document.getElementById("live-shot");
+  if (img) {
+    setInterval(() => {
+      img.src = "/api/screenshots/last/image?t=" + Date.now();
+    }, 10000);
+  }
+</script>
 </body>
 </html>
