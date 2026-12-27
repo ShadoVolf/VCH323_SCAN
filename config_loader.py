@@ -41,7 +41,9 @@ _DEFAULTS: List[Tuple[str, str, Optional[str]]] = [
     # Веб-интерфейс
     ("web_enabled", "1", None),
     ("web_host", "0.0.0.0", None),
-    ("web_port", "8000", None),
+    ("web_port", "18000",
+     "8000 в Windows часто занят/зарезервирован (Hyper-V/WSL); при запуске "
+     "без --port значение 8000 мигрирует на 18000"),
     # Штатная программа VCH325 (автоматизация окна)
     ("vch_window_title", "Программа компаратора-анализатора фазового", None),
     ("vch_btn_start", "Старт", None),
@@ -148,7 +150,7 @@ def _render_file(cfg: Dict[str, str], keys_order) -> str:
     """Собирает текст settings.cfg: группы с комментариями, порядок 5.2/6."""
     lines = [
         "# Конфигурация VCH325-WEB — файл создан автоматически при первом запуске.",
-        "# Назначение ключов — раздел 6 плана разработки (DEVELOPMENT_PLAN.md).",
+        "# Назначение ключей — раздел 6 плана разработки (DEVELOPMENT_PLAN.md).",
         "",
     ]
     remaining = set(keys_order)

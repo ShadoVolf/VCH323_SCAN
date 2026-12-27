@@ -111,8 +111,12 @@ class Authenticator:
         try:
             return self._connect()
         except Exception as exc:                   # noqa: BLE001
-            raise AuthUnavailableError(
-                f"MySQL недоступна: {exc}") from exc
+            # сообщение db.MySQLUnavailableError уже начинается с
+            # «MySQL недоступна …» — префикс не дублируется
+            text = str(exc)
+            if not text.startswith("MySQL недоступна"):
+                text = f"MySQL недоступна: {text}"
+            raise AuthUnavailableError(text) from exc
 
     def ensure_roles_and_admin(self) -> Dict[str, int]:
         """Задача 5: роли и admin при первом старте (идемпотентно).
