@@ -63,6 +63,7 @@ def test_panel_shows_no_background_mode(client, monkeypatch):
     assert "no-background" in response.text
 
 
+
 def test_local_reserve_started_and_events_logged(client):
     """Задача 7.6 (план v1.1): резерв инициализируется, события дублируются."""
     import webapp
